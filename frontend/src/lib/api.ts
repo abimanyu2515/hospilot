@@ -198,3 +198,103 @@ export function uploadClaimDocument(
     xhr.send(form);
   });
 }
+
+// --- Document extraction -----------------------------------------------------
+// Mirrors the extraction models in backend/app/schemas.py.
+
+/** "not_started" means the document was uploaded before extraction existed. */
+export type ExtractionStatus =
+  | "not_started"
+  | "queued"
+  | "running"
+  | "done"
+  | "unreadable"
+  | "not_configured"
+  | "failed";
+
+export type FieldState = "extracted" | "uncertain" | "not_found";
+export type FieldReview = "corrected" | "confirmed" | "marked_uncertain";
+export type ReviewAction = "correct" | "confirm" | "mark_uncertain" | "clear";
+
+export interface ExtractedFieldOut {
+  id: string;
+  document_id: string;
+  field_key: string;
+  position: number;
+  label: string;
+  /** What automation read. A review never changes it. */
+  value: string | null;
+  page: number | null;
+  /** The document text the value was read from. */
+  snippet: string | null;
+  /** 0–1. */
+  confidence: number;
+  state: FieldState;
+  /** Why the field is uncertain or missing. */
+  reason: string | null;
+  rule_value: string | null;
+  llm_value: string | null;
+  review: FieldReview | null;
+  corrected_value: string | null;
+  review_note: string | null;
+  /** Clerk user id of the reviewer. */
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+}
+
+export interface DocumentExtraction {
+  document_id: string;
+  original_filename: string;
+  kind: UploadKind;
+  status: ExtractionStatus;
+  detail: string | null;
+  page_count: number | null;
+  model: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  fields: ExtractedFieldOut[];
+}
+
+export interface ClaimExtractionsResponse {
+  extractions: DocumentExtraction[];
+  total: number;
+}
+
+function claimUrl(claimNumber: string) {
+  return `${API_BASE_URL}/api/v1/claims/${encodeURIComponent(claimNumber)}`;
+}
+
+export async function listClaimExtractions(
+  token: string,
+  claimNumber: string,
+  signal?: AbortSignal,
+): Promise<ClaimExtractionsResponse> {
+  const response = await authedFetch(`${claimUrl(claimNumber)}/extractions`, token, { signal });
+  return (await response.json()) as ClaimExtractionsResponse;
+}
+
+/** Reads the document again. Without `force`, the API refuses (409) when reviewed fields would be replaced. */
+export async function rerunExtraction(
+  token: string,
+  claimNumber: string,
+  documentId: string,
+  { force = false }: { force?: boolean } = {},
+): Promise<DocumentExtraction> {
+  const url = `${documentsUrl(claimNumber)}/${encodeURIComponent(documentId)}/extraction${force ? "?force=true" : ""}`;
+  const response = await authedFetch(url, token, { method: "POST" });
+  return (await response.json()) as DocumentExtraction;
+}
+
+export async function reviewExtractedField(
+  token: string,
+  claimNumber: string,
+  fieldId: string,
+  body: { action: ReviewAction; value?: string; note?: string },
+): Promise<ExtractedFieldOut> {
+  const response = await authedFetch(
+    `${claimUrl(claimNumber)}/extracted-fields/${encodeURIComponent(fieldId)}`,
+    token,
+    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+  );
+  return (await response.json()) as ExtractedFieldOut;
+}

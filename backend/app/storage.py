@@ -23,6 +23,8 @@ class StorageError(RuntimeError):
 class DocumentStorage(Protocol):
     def put(self, path: str, data: bytes, content_type: str) -> None: ...
 
+    def get(self, path: str) -> bytes: ...
+
     def delete(self, path: str) -> None: ...
 
 
@@ -55,6 +57,18 @@ class SupabaseStorage:
             # Body may describe the bucket config; log it server-side only.
             logger.warning("Storage upload failed (%s): %s", response.status_code, response.text)
             raise StorageError(f"Storage rejected the upload ({response.status_code})")
+
+    def get(self, path: str) -> bytes:
+        try:
+            response = httpx.get(
+                self._object_url(path), headers=self._headers, timeout=self._timeout
+            )
+        except httpx.HTTPError as exc:
+            raise StorageError(f"Storage unreachable: {type(exc).__name__}") from exc
+        if response.status_code >= 400:
+            logger.warning("Storage download failed (%s): %s", response.status_code, response.text)
+            raise StorageError(f"Storage rejected the download ({response.status_code})")
+        return response.content
 
     def delete(self, path: str) -> None:
         try:

@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 
 import { formatShortDate } from "@/lib/claims";
 import type { WorkspaceClaim } from "@/lib/demo/types";
+import { useClaimExtractions } from "@/lib/use-claim-extractions";
 import { StatusBadge } from "@/components/status-badge";
 import { KindLabel } from "@/components/ui/kind-label";
 import { Panel } from "@/components/ui/page-header";
@@ -13,6 +14,7 @@ import { EmptyState, WithClaims } from "@/components/ui/states";
 import { ClaimForm, StageTrack } from "./claim-form";
 import { DocumentsSection } from "./documents-section";
 import { EvidenceSection } from "./evidence-section";
+import { ExtractionSection } from "./extraction-section";
 import { FlagsSection } from "./flags-section";
 import { PatientStatusCard } from "./patient-status";
 import { PolicyChecks } from "./policy-checks";
@@ -45,6 +47,11 @@ function NotFound({ claimNumber }: { claimNumber: string }) {
 function ClaimDetail({ claim }: { claim: WorkspaceClaim }) {
   const d = claim.detail;
   const localDecisions = claim.decisions.filter((x) => x.origin === "local");
+  const extractions = useClaimExtractions(claim.claim_number);
+  const extractionStatus =
+    extractions.state.kind === "ready"
+      ? Object.fromEntries(extractions.state.extractions.map((e) => [e.document_id, e]))
+      : {};
 
   return (
     <div className="space-y-6">
@@ -102,7 +109,15 @@ function ClaimDetail({ claim }: { claim: WorkspaceClaim }) {
           </section>
 
           {/* Shown for every claim: uploads can arrive before a review record exists. */}
-          <DocumentsSection claimNumber={claim.claim_number} documents={d?.documents ?? []} />
+          <DocumentsSection
+            claimNumber={claim.claim_number}
+            documents={d?.documents ?? []}
+            extractions={extractionStatus}
+            onUploadsChanged={extractions.refresh}
+          />
+
+          {/* Shown for every claim: reads of the documents uploaded through the API. */}
+          <ExtractionSection claimNumber={claim.claim_number} data={extractions} />
 
           {d ? (
             <>

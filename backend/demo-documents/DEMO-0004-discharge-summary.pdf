@@ -1,0 +1,70 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 509 >>
+stream
+BT
+/F1 10 Tf
+15 TL
+56 736 Td
+(SYNTHETIC DEMO DOCUMENT, not a real record) Tj T*
+() Tj T*
+(Example General Hospital - Discharge summary) Tj T*
+(Facility: Example General Hospital) Tj T*
+(Claim number: DEMO-0004) Tj T*
+(Member reference: SYN-MBR-1004) Tj T*
+(Date of admission: Aug 29, 2026) Tj T*
+(Date of discharge: Sep 1, 2026) Tj T*
+(Attending physician: Dr. Placeholder Surgeon) Tj T*
+() Tj T*
+(Principal diagnosis: K35.80 Unspecified acute appendicitis) Tj T*
+(Secondary diagnoses: none recorded) Tj T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 299 >>
+stream
+BT
+/F1 10 Tf
+15 TL
+56 736 Td
+(SYNTHETIC DEMO DOCUMENT, not a real record) Tj T*
+() Tj T*
+(Procedures performed: 44970 \(laparoscopic appendectomy, Aug 30, 2026\)) Tj T*
+() Tj T*
+(Hospital course: uncomplicated. Tolerating diet at discharge.) Tj T*
+(Follow-up: surgical clinic in two weeks.) Tj T*
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000253 00000 n 
+0000000813 00000 n 
+0000000939 00000 n 
+0000001289 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1386
+%%EOF

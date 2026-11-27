@@ -1,14 +1,18 @@
 # ClearClaim
 
 AI-assisted health-insurance claims review — **demo**. This repository contains the
-foundation only: a dashboard, a typed API, and a database schema for **synthetic** demo
-claims. It contains no real patient information and makes no LLM calls.
+reviewer workspace, a typed API, document uploads, and automated reading of uploaded
+documents for **synthetic** demo claims. It contains no real patient information. The
+only LLM call is document extraction, and only when an LLM provider is configured.
 
 ```
 frontend/         Next.js 16 (App Router) + TypeScript + Tailwind CSS v4
 backend/          FastAPI + SQLAlchemy 2 + Alembic (Python 3.12+)
   app/            config, db, models, schemas, routers
-  alembic/        migrations (0001: pgvector + claims + RLS; 0002: claim_documents + storage bucket)
+  app/extraction/ document reading: PDF text, rule-based reader, LLM reader, cross-check
+  alembic/        migrations (0001: pgvector + claims + RLS; 0002: claim_documents + storage bucket;
+                  0003: document_extractions + extracted_fields)
+  demo-documents/ synthetic PDFs to upload (regenerate: python scripts/make_demo_documents.py)
   tests/          pytest suite
 ```
 
@@ -139,7 +143,17 @@ error state with a retry button.
 | GET    | `/api/v1/claims/demo` | Fixed set of synthetic claims (typed `DemoClaimsResponse`). **Requires** `Authorization: Bearer <Clerk session token>`; 401 without a valid one. |
 | GET    | `/api/v1/claims/{claim_number}/documents` | Documents uploaded to a claim, newest first. |
 | POST   | `/api/v1/claims/{claim_number}/documents` | Upload **one** file (multipart: `file`, `kind` = `bill` \| `discharge_summary` \| `prescription` \| `policy`). PDF/JPG/PNG/TIFF, contents checked against the extension, max 20 MB. 201, or 413 / 415 / 422 / 404 with a readable `detail`. |
-| DELETE | `/api/v1/claims/{claim_number}/documents/{id}` | Remove an uploaded document and its stored file. 204. |
+| DELETE | `/api/v1/claims/{claim_number}/documents/{id}` | Remove an uploaded document, its stored file, and its extraction. 204. |
+| GET    | `/api/v1/claims/{claim_number}/extractions` | Extraction for every uploaded document: `status` (`not_started` \| `queued` \| `running` \| `done` \| `unreadable` \| `not_configured` \| `failed`), `detail`, and fields with value, page, snippet, confidence, `state` (`extracted` \| `uncertain` \| `not_found`), reason, and any review. |
+| POST   | `/api/v1/claims/{claim_number}/documents/{id}/extraction` | Read the document again (202). 409 if it's already being read, or if reviewed fields would be replaced and `?force=true` isn't set. |
+| PATCH  | `/api/v1/claims/{claim_number}/extracted-fields/{field_id}` | Review a field: `{"action": "correct" \| "confirm" \| "mark_uncertain" \| "clear", "value"?, "note"?}`. The original `value` is never changed; a correction goes in `corrected_value`. |
+
+Uploading a document starts its extraction in the background. Only PDFs with selectable
+text are read. Images and scans are recorded as `unreadable` with a reason, since there's no OCR.
+A rule-based reader and the configured LLM both read the text. A value is
+`extracted` only when the LLM's verbatim quote is found in the document and nothing
+contradicts it. Otherwise it is `uncertain` with a reason, or `not_found` with no value.
+Extraction never makes coverage decisions.
 
 To call `/api/v1` from `/docs`, click **Authorize** and paste a session token. In the
 browser console of the signed-in dashboard, `await window.Clerk.session.getToken()` gives
@@ -158,7 +172,8 @@ alembic revision --autogenerate -m "add thing"    # new migration from model cha
 alembic check                                     # fail if models and migrations drift
 ```
 
-The initial migration:
+Migration 0003 adds `document_extractions` and `extracted_fields`, with the same RLS
+lockdown. The initial migration:
 
 - enables the `vector` extension in Supabase's `extensions` schema, so embeddings can live
   in the same database later (column type `extensions.vector(n)`);
@@ -192,15 +207,33 @@ Real values go in git-ignored files. Only `.env.example` templates may be commit
 | `SUPABASE_URL`         | *(unset)*               | Project URL, for document storage. Required for upload endpoints (503 without it) |
 | `SUPABASE_SERVICE_ROLE_KEY` | *(unset)*          | **Secret.** Service-role key used server-side to write to the private bucket |
 | `STORAGE_BUCKET`       | `claim-documents`       | Storage bucket for uploads (created by migration 0002) |
-| `LLM_PROVIDER`         | `none`                  | `none` \| `openai` \| `anthropic` \| `azure_openai` \| `openai_compatible` |
+| `LLM_PROVIDER`         | `none`                  | `openai_compatible` or `openai` for document extraction. `none` = extraction reports "isn't set up". `anthropic` / `azure_openai` aren't supported yet |
 | `LLM_MODEL`            | *(empty)*               | Model identifier for the chosen provider |
-| `LLM_API_KEY`          | *(empty)*               | Secret. Never commit. Not needed while provider is `none` |
-| `LLM_BASE_URL`         | *(empty)*               | For self-hosted or OpenAI-compatible endpoints |
+| `LLM_API_KEY`          | *(empty)*               | **Secret.** Never commit. Optional for a local Ollama |
+| `LLM_BASE_URL`         | *(empty)*               | OpenAI-compatible base URL (the app appends `/chat/completions`). Required for `openai_compatible` |
 | `LLM_TIMEOUT_SECONDS`  | `30`                    | |
+| `LLM_MAX_INPUT_CHARS`  | `60000`                 | Document text sent to the model is cut to this length, to stay inside free-tier limits |
 
-The LLM settings are a provider-neutral boundary (`app/config.py`, `LLMSettings`).
-Nothing calls an LLM yet; `/health` reports `llm_configured: false` until a provider and
-model are set.
+The LLM settings are a provider-neutral boundary (`app/config.py`, `LLMSettings`). Document
+extraction is the only caller. It uses one OpenAI-compatible adapter, so free-tier APIs
+work through configuration alone, for example:
+
+```
+# Groq (free tier)
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_MODEL=llama-3.3-70b-versatile
+LLM_API_KEY=...
+
+# Google Gemini (free tier, OpenAI-compatible endpoint)
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+LLM_MODEL=gemini-2.5-flash
+LLM_API_KEY=...
+```
+
+Upload only synthetic documents: extraction sends the document text to the provider.
+`/health` reports `llm_configured: false` until a provider and model are set.
 
 **Frontend** (`frontend/.env.local`)
 

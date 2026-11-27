@@ -1,7 +1,7 @@
 """Database engine, session factory, and readiness probe."""
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -40,8 +40,16 @@ def get_engine() -> Engine:
     )
 
 
+SessionFactory = Callable[[], Session]
+
+
+def get_session_factory() -> SessionFactory:
+    """For work that outlives the request (background extraction): open your own session."""
+    return sessionmaker(bind=get_engine(), expire_on_commit=False)
+
+
 def get_session() -> Iterator[Session]:
-    session = sessionmaker(bind=get_engine(), expire_on_commit=False)()
+    session = get_session_factory()()
     try:
         yield session
     finally:

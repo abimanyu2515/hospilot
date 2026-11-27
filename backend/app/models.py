@@ -10,8 +10,11 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    ForeignKey,
+    Integer,
     Numeric,
     String,
+    Text,
     UniqueConstraint,
     Uuid,
     func,
@@ -23,6 +26,9 @@ from app.db import Base
 
 CLAIM_STATUSES = ("received", "in_review", "needs_info", "approved", "denied")
 DOCUMENT_KINDS = ("bill", "discharge_summary", "prescription", "policy")
+EXTRACTION_STATUSES = ("queued", "running", "done", "unreadable", "not_configured", "failed")
+FIELD_STATES = ("extracted", "uncertain", "not_found")
+FIELD_REVIEWS = ("corrected", "confirmed", "marked_uncertain")
 
 
 class Claim(Base):
@@ -80,4 +86,76 @@ class ClaimDocument(Base):
     storage_path: Mapped[str] = mapped_column(String(300))
     # Clerk user id (`sub`) of the uploader.
     uploaded_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DocumentExtraction(Base):
+    """The latest automated read of one uploaded document. One row per document."""
+
+    __tablename__ = "document_extractions"
+    __table_args__ = (
+        UniqueConstraint("document_id", name="uq_document_extractions_document_id"),
+        CheckConstraint(
+            f"status IN {EXTRACTION_STATUSES!r}", name="ck_document_extractions_status"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("claim_documents.id", ondelete="CASCADE")
+    )
+    claim_number: Mapped[str] = mapped_column(String(32), index=True)
+    status: Mapped[str] = mapped_column(String(20))
+    # Human-readable explanation shown as is (why it's unreadable, failed, ...).
+    detail: Mapped[str | None] = mapped_column(Text)
+    page_count: Mapped[int | None] = mapped_column(Integer)
+    model: Mapped[str | None] = mapped_column(String(200))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ExtractedField(Base):
+    """One value read from a document, plus any reviewer review of it.
+
+    `value` is what the automation read and is never overwritten; a reviewer's
+    correction goes in `corrected_value`, so both stay visible.
+    """
+
+    __tablename__ = "extracted_fields"
+    __table_args__ = (
+        UniqueConstraint(
+            "extraction_id", "field_key", "position", name="uq_extracted_fields_key_position"
+        ),
+        CheckConstraint(f"state IN {FIELD_STATES!r}", name="ck_extracted_fields_state"),
+        CheckConstraint(
+            f"review IS NULL OR review IN {FIELD_REVIEWS!r}", name="ck_extracted_fields_review"
+        ),
+        CheckConstraint(
+            "confidence >= 0 AND confidence <= 1", name="ck_extracted_fields_confidence"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    extraction_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("document_extractions.id", ondelete="CASCADE"), index=True
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    claim_number: Mapped[str] = mapped_column(String(32), index=True)
+    field_key: Mapped[str] = mapped_column(String(64))
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    label: Mapped[str] = mapped_column(String(100))
+    value: Mapped[str | None] = mapped_column(String(500))
+    page: Mapped[int | None] = mapped_column(Integer)
+    snippet: Mapped[str | None] = mapped_column(Text)
+    confidence: Mapped[Decimal] = mapped_column(Numeric(3, 2))
+    state: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str | None] = mapped_column(Text)
+    rule_value: Mapped[str | None] = mapped_column(String(500))
+    llm_value: Mapped[str | None] = mapped_column(String(500))
+    review: Mapped[str | None] = mapped_column(String(20))
+    corrected_value: Mapped[str | None] = mapped_column(String(500))
+    review_note: Mapped[str | None] = mapped_column(String(500))
+    reviewed_by: Mapped[str | None] = mapped_column(String(64))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

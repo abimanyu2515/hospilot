@@ -4,11 +4,14 @@ import { useAuth } from "@clerk/nextjs";
 import Link from "next/link";
 import { useState } from "react";
 
-import { ApiError, type UploadedDocument } from "@/lib/api";
+import { ApiError, type DocumentExtraction, type UploadedDocument } from "@/lib/api";
 import { formatFileSize, formatShortDate } from "@/lib/claims";
 import { DOCUMENT_KIND_LABEL } from "@/lib/demo/labels";
 import type { ClaimDocument, DocumentKind } from "@/lib/demo/types";
 import { useClaimDocuments } from "@/lib/use-claim-documents";
+import { isActive } from "@/lib/use-claim-extractions";
+
+import { needsLook } from "./extraction-section";
 
 import { DetailSection } from "./section";
 
@@ -21,10 +24,16 @@ type Row =
 export function DocumentsSection({
   claimNumber,
   documents,
+  extractions = {},
+  onUploadsChanged,
 }: {
   claimNumber: string;
   /** Documents from the synthetic claim record. */
   documents: ClaimDocument[];
+  /** Extraction per uploaded document id, for a status line on each upload. */
+  extractions?: Record<string, DocumentExtraction>;
+  /** Called after an upload is removed, so dependent views can refresh. */
+  onUploadsChanged?: () => void;
 }) {
   const uploads = useClaimDocuments(claimNumber);
   const uploaded = uploads.state.kind === "ready" ? uploads.state.documents : [];
@@ -85,7 +94,15 @@ export function DocumentsSection({
                   r.origin === "record" ? (
                     <RecordRow key={r.doc.id} doc={r.doc} />
                   ) : (
-                    <UploadRow key={r.doc.id} doc={r.doc} onRemove={uploads.remove} />
+                    <UploadRow
+                      key={r.doc.id}
+                      doc={r.doc}
+                      extraction={extractions[r.doc.id]}
+                      onRemove={async (id) => {
+                        await uploads.remove(id);
+                        onUploadsChanged?.();
+                      }}
+                    />
                   ),
                 )}
               </ul>
@@ -120,7 +137,27 @@ function RecordRow({ doc }: { doc: ClaimDocument }) {
   );
 }
 
-function UploadRow({ doc, onRemove }: { doc: UploadedDocument; onRemove: (id: string) => Promise<void> }) {
+function extractionSummary(e: DocumentExtraction): string {
+  if (isActive(e.status)) return "Being read…";
+  if (e.status === "done") {
+    const flagged = e.fields.filter(needsLook).length;
+    return flagged ? `Read, ${flagged} need a look` : "Read";
+  }
+  if (e.status === "unreadable") return "No readable text";
+  if (e.status === "not_configured") return "Not read: extraction isn't set up";
+  if (e.status === "failed") return "Couldn't be read";
+  return "Not read yet";
+}
+
+function UploadRow({
+  doc,
+  extraction,
+  onRemove,
+}: {
+  doc: UploadedDocument;
+  extraction?: DocumentExtraction;
+  onRemove: (id: string) => Promise<void>;
+}) {
   const { userId } = useAuth();
   const [step, setStep] = useState<"idle" | "confirm" | "removing">("idle");
   const [error, setError] = useState<string | null>(null);
@@ -147,6 +184,14 @@ function UploadRow({ doc, onRemove }: { doc: UploadedDocument; onRemove: (id: st
         <p className="text-sm text-muted">
           <span className="font-semibold text-ink">{DOCUMENT_KIND_LABEL[doc.kind]}</span> uploaded by {who},{" "}
           {formatShortDate(doc.created_at)}
+          {extraction && (
+            <>
+              {" · "}
+              <a href={`#extract-${doc.id}`} className="font-semibold text-action hover:underline">
+                {extractionSummary(extraction)}
+              </a>
+            </>
+          )}
         </p>
         {step === "idle" ? (
           <button

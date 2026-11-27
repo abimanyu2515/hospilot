@@ -65,3 +65,62 @@ class ClaimDocumentOut(BaseModel):
 class ClaimDocumentsResponse(BaseModel):
     documents: list[ClaimDocumentOut]
     total: int
+
+
+# --- Document extraction -----------------------------------------------------
+
+# "not_started" is never stored: it means a document uploaded before extraction existed.
+ExtractionStatus = Literal[
+    "not_started", "queued", "running", "done", "unreadable", "not_configured", "failed"
+]
+FieldState = Literal["extracted", "uncertain", "not_found"]
+FieldReview = Literal["corrected", "confirmed", "marked_uncertain"]
+ReviewAction = Literal["correct", "confirm", "mark_uncertain", "clear"]
+
+
+class ExtractedFieldOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    document_id: uuid.UUID
+    field_key: str
+    position: int
+    label: str
+    value: str | None = Field(description="What automation read. Never changed by a review.")
+    page: int | None
+    snippet: str | None = Field(description="The document text the value was read from.")
+    confidence: float = Field(ge=0, le=1)
+    state: FieldState
+    reason: str | None = Field(description="Why the field is uncertain or missing.")
+    rule_value: str | None
+    llm_value: str | None
+    review: FieldReview | None
+    corrected_value: str | None
+    review_note: str | None
+    reviewed_by: str | None
+    reviewed_at: datetime | None
+
+
+class DocumentExtractionOut(BaseModel):
+    document_id: uuid.UUID
+    original_filename: str
+    kind: DocumentKind
+    status: ExtractionStatus
+    detail: str | None
+    page_count: int | None
+    model: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    fields: list[ExtractedFieldOut]
+
+
+class ClaimExtractionsResponse(BaseModel):
+    extractions: list[DocumentExtractionOut]
+    total: int
+
+
+class FieldReviewIn(BaseModel):
+    action: str = Field(description="One of: correct, confirm, mark_uncertain, clear")
+    # Checked in the route, not here, so errors carry a readable `detail` string.
+    value: str | None = None
+    note: str | None = None

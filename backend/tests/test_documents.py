@@ -1,63 +1,18 @@
 """Claim document upload API, against in-memory SQLite and a fake object store."""
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.db import Base, get_session
 from app.documents import MAX_BYTES, clean_filename
 from app.main import app
 from app.models import ClaimDocument
-from app.storage import StorageError, get_storage
 
 PDF = b"%PDF-1.7\n" + b"0" * 64
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 URL = "/api/v1/claims/DEMO-0003/documents"
-
-
-class FakeStorage:
-    def __init__(self) -> None:
-        self.objects: dict[str, tuple[bytes, str]] = {}
-        self.fail_put = False
-        self.fail_delete = False
-
-    def put(self, path: str, data: bytes, content_type: str) -> None:
-        if self.fail_put:
-            raise StorageError("boom")
-        assert path not in self.objects  # x-upsert: false semantics
-        self.objects[path] = (data, content_type)
-
-    def delete(self, path: str) -> None:
-        if self.fail_delete:
-            raise StorageError("boom")
-        self.objects.pop(path, None)
-
-
-@pytest.fixture
-def db():
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine, expire_on_commit=False)
-
-    def _session():
-        with factory() as session:
-            yield session
-
-    app.dependency_overrides[get_session] = _session
-    yield factory
-    engine.dispose()
-
-
-@pytest.fixture
-def storage():
-    fake = FakeStorage()
-    app.dependency_overrides[get_storage] = lambda: fake
-    return fake
 
 
 @pytest.fixture

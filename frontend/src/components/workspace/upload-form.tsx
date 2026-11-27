@@ -357,6 +357,9 @@ function Form({ claims }: { claims: WorkspaceClaim[] }) {
         {claim && (
           <Panel className="p-5">
             <h2 className="font-semibold">Uploaded to {claim.claim_number}</h2>
+            <p className="mt-1 text-sm text-muted">
+              Each file is read automatically. Results appear on the claim, under Extracted from uploads.
+            </p>
             {onFile.state.kind === "loading" && <p className="mt-1 text-sm text-muted">Loading…</p>}
             {onFile.state.kind === "error" && (
               <p role="alert" className="mt-1 text-sm">

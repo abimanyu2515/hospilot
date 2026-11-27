@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from app.auth import require_user
 from app.config import get_settings
 from app.db import DatabaseNotConfiguredError
-from app.routers import claims, documents, health
+from app.routers import claims, documents, extraction, health
 
 
 def create_app() -> FastAPI:
@@ -21,7 +21,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_methods=["GET", "POST", "DELETE"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
 
@@ -44,6 +44,7 @@ def create_app() -> FastAPI:
     )
     v1.include_router(claims.router)
     v1.include_router(documents.router)
+    v1.include_router(extraction.router)
     app.include_router(v1)
     return app
 

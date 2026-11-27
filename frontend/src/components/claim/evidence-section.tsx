@@ -15,9 +15,9 @@ export function EvidenceSection({
   return (
     <DetailSection
       id="extracted"
-      title="Extracted information"
+      title="Extracted information (demo record)"
       kind="evidence"
-      intro="Values read from the submitted documents, each with where it was found and how confident the extraction is."
+      intro="Part of this claim's synthetic demo record: values from the documents above, each with where it was found and how confident the extraction is."
     >
       {fields.length === 0 ? (
         <EmptyState title="Nothing extracted yet">

@@ -16,10 +16,15 @@ LLMProvider = Literal["none", "openai", "anthropic", "azure_openai", "openai_com
 class LLMSettings(BaseSettings):
     """Provider-neutral LLM configuration boundary.
 
-    Nothing in the app calls an LLM yet. Future review features should depend on
-    this object only, never on provider-specific environment variables, so the
-    provider can be swapped by configuration alone. The default provider is
-    "none", which means the app starts and runs without any API key.
+    Document extraction (`app/extraction/llm.py`) is the only LLM caller. It
+    depends on this object only, never on provider-specific environment
+    variables, so the provider can be swapped by configuration alone. The default
+    provider is "none": the app starts and runs without any API key, and
+    extraction reports that it isn't configured.
+
+    `openai` and `openai_compatible` are supported through one chat-completions
+    adapter, which covers free-tier APIs such as Groq, Google Gemini's
+    OpenAI-compatible endpoint, OpenRouter, and a local Ollama.
     """
 
     model_config = SettingsConfigDict(env_prefix="LLM_", env_file=".env", extra="ignore")
@@ -29,10 +34,28 @@ class LLMSettings(BaseSettings):
     api_key: SecretStr | None = None
     base_url: str | None = None
     timeout_seconds: float = Field(default=30.0, gt=0)
+    # Document text sent to the model is trimmed to this many characters, which
+    # keeps requests inside free-tier context and token-per-minute limits.
+    max_input_chars: int = Field(default=60_000, gt=1_000)
+
+    @field_validator("model", "base_url", "api_key", mode="before")
+    @classmethod
+    def _blank_is_none(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
     @property
     def is_configured(self) -> bool:
         return self.provider != "none" and bool(self.model)
+
+    @property
+    def resolved_base_url(self) -> str | None:
+        if self.base_url:
+            return self.base_url.rstrip("/")
+        if self.provider == "openai":
+            return "https://api.openai.com/v1"
+        return None
 
 
 class Settings(BaseSettings):
