@@ -18,6 +18,60 @@ backend/          FastAPI + SQLAlchemy 2 + Alembic (Python 3.12+)
   tests/          pytest suite
 ```
 
+## Architecture
+
+```mermaid
+flowchart LR
+  reviewer([Reviewer]) --> web[Next.js reviewer workspace]
+  web <-->|Sign in and session| clerk[Clerk]
+  web -->|Bearer session token| api[FastAPI API]
+  api -->|Verifies token with Clerk JWKS| clerk
+  catalog[In-memory synthetic claim summaries] --> api
+  api -->|Claims and saved review data| web
+  fixtures[Bundled synthetic claim details] -->|Joined in the browser| web
+  api -->|Metadata, extractions, reviews, decisions, transactions, chat history| db[(Supabase Postgres)]
+  api -->|Private document files| storage[(Supabase Storage)]
+  api -->|Document text for extraction, bounded evidence for chat| llm[Configured OpenAI-compatible LLM]
+```
+
+Only the API connects to Postgres and Storage. The workspace joins API claim summaries
+with bundled synthetic claim details. Policy checks are deterministic; extraction and
+chat use the configured LLM when it is available.
+
+## Application workflow
+
+```mermaid
+flowchart TD
+  signin[Reviewer signs in with Clerk] --> load[Load synthetic claims and saved decisions]
+  load --> combine[Join API claims with synthetic claim details]
+  combine --> select[Select a claim]
+  select --> review[Review status, documents, policy checks, flags and timeline]
+  review --> moreEvidence{Need more evidence?}
+  moreEvidence -->|Yes| upload[Upload a synthetic document]
+  upload --> store[API validates file, stores it privately and records metadata]
+  store --> extract[Read PDF text and extract fields in background, using the LLM when configured]
+  extract --> checks[Recalculate deterministic policy checks]
+  checks --> review
+  moreEvidence -->|No| copilot{Need a cited explanation?}
+  copilot -->|Yes| question[Ask about the claim in AI copilot]
+  question --> context[Backend builds trusted claim evidence]
+  context --> answer[Configured LLM drafts an answer with source IDs]
+  answer --> validate[API validates citations and saves chat history]
+  validate --> inspect[Reviewer inspects source snippets and policy clauses]
+  copilot -->|No| action{Reviewer chooses a next step}
+  inspect --> action
+  action -->|Record a decision| decision[Save action and rationale through the API]
+  decision --> status[Workspace shows effective status and audit history]
+  status --> review
+  action -->|Add a transaction| transaction[Save a synthetic ledger entry through the API]
+  transaction --> review
+  action -->|Continue review| review
+```
+
+Missing document and billing anomaly flags are derived in the browser from synthetic
+claim details and available extraction results. Flag resolutions stay in that browser.
+Copilot suggestions never change a claim, and transaction entries never initiate payment.
+
 Database: **Supabase** (hosted Postgres with pgvector). The backend connects to it
 directly over Postgres with SQLAlchemy and Alembic, and stores uploaded claim documents in
 a private Supabase Storage bucket through the Storage REST API with the service-role key.
