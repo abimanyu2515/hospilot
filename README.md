@@ -100,7 +100,7 @@ From the repository root:
 cd backend
 python -m venv .venv
 # Windows:  .venv\Scripts\activate      macOS/Linux:  source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -r requirements.txt
 cp .env.example .env     # then set DATABASE_URL (see "Connecting to Supabase")
 alembic upgrade head     # creates the schema in your Supabase project
 cd ..
@@ -327,6 +327,7 @@ all claim decisions and changes.
 ```bash
 # Backend
 cd backend
+pip install -e ".[dev]"   # install test and lint tools
 pytest              # health, readiness, config, auth, demo-claims tests; no database or Clerk needed
 ruff check .        # lint
 ruff format --check .
