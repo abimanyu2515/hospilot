@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+/* Design tokens. The reasoning behind every value is in /design.md. */
+@theme inline {
+  --color-ink: #1a2238;
+  --color-paper: #ffffff;
+  --color-desk: #eef0f4;
+  --color-dropout: #d93a3a;
+  --color-action: #2541b2;
+  --color-muted: #5b6478;
+
+  --color-status-received: #5b6478;
+  --color-status-review: #2541b2;
+  --color-status-info: #a15c07;
+  --color-status-approved: #1f7a4d;
+  --color-status-denied: #9e1f4f;
+
+  --font-sans: var(--font-public-sans), system-ui, sans-serif;
+  --font-display: var(--font-bricolage), var(--font-public-sans), system-ui, sans-serif;
+}
+
+body {
+  background: var(--color-desk);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "tnum" 1;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-action);
+  outline-offset: 2px;
+}
+
+/* The one motion moment: sheet values settle in like ink when a claim is chosen. */
+@keyframes ink-in {
+  from {
+    opacity: 0;
+    filter: blur(1.5px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+.ink-in {
+  animation: ink-in 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ink-in {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}

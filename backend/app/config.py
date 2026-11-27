@@ -1,0 +1,117 @@
+"""Environment-based application settings.
+
+All configuration is read from environment variables (optionally via a local
+`.env` file, which is git-ignored). See `backend/.env.example` for the full list.
+"""
+
+from functools import lru_cache
+from typing import Annotated, Literal
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+LLMProvider = Literal["none", "openai", "anthropic", "azure_openai", "openai_compatible"]
+
+
+class LLMSettings(BaseSettings):
+    """Provider-neutral LLM configuration boundary.
+
+    Nothing in the app calls an LLM yet. Future review features should depend on
+    this object only, never on provider-specific environment variables, so the
+    provider can be swapped by configuration alone. The default provider is
+    "none", which means the app starts and runs without any API key.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="LLM_", env_file=".env", extra="ignore")
+
+    provider: LLMProvider = "none"
+    model: str | None = None
+    api_key: SecretStr | None = None
+    base_url: str | None = None
+    timeout_seconds: float = Field(default=30.0, gt=0)
+
+    @property
+    def is_configured(self) -> bool:
+        return self.provider != "none" and bool(self.model)
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    app_name: str = "ClearClaim API"
+    environment: Literal["local", "test", "staging", "production"] = "local"
+    # Supabase Postgres connection string (contains the DB password; keep it in
+    # backend/.env). Use the "Session pooler" string from the Supabase dashboard's
+    # Connect dialog: it works over IPv4 and supports prepared statements and DDL.
+    # Unset is allowed: the API still starts and /health/ready reports not_ready.
+    database_url: str | None = None
+    # Supabase recommends at least `require`; use `verify-full` with a root cert
+    # for MITM protection.
+    database_sslmode: Literal["disable", "prefer", "require", "verify-ca", "verify-full"] = (
+        "require"
+    )
+    database_sslrootcert: str | None = None
+    cors_origins: Annotated[list[str], NoDecode] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+
+    # --- Clerk authentication ------------------------------------------------
+    # The same publishable key the frontend uses (NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY).
+    # It is public, not a secret: the API derives Clerk's issuer and JWKS URL from
+    # it and verifies session tokens locally. No Clerk secret key is needed here.
+    clerk_publishable_key: str | None = None
+    # Origins allowed in a token's `azp` claim. Defaults to CORS_ORIGINS.
+    clerk_authorized_parties: Annotated[list[str] | None, NoDecode] = None
+
+    @field_validator("cors_origins", "clerk_authorized_parties", mode="before")
+    @classmethod
+    def _split_csv(cls, value: object) -> object:
+        # Accept a comma-separated string, e.g. "http://localhost:3000,http://127.0.0.1:3000".
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("clerk_publishable_key", mode="before")
+    @classmethod
+    def _blank_is_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value.strip() if isinstance(value, str) else value
+
+    @property
+    def authorized_parties(self) -> list[str]:
+        return self.clerk_authorized_parties or self.cors_origins
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _normalize_database_url(cls, value: object) -> object:
+        # The Supabase dashboard gives `postgresql://...`; SQLAlchemy needs the
+        # psycopg 3 driver spelled out.
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                return None
+            for prefix in ("postgresql://", "postgres://"):
+                if value.startswith(prefix):
+                    return "postgresql+psycopg://" + value[len(prefix) :]
+        return value
+
+    def database_connect_args(self) -> dict[str, object]:
+        args: dict[str, object] = {"connect_timeout": 5, "sslmode": self.database_sslmode}
+        if self.database_sslrootcert:
+            args["sslrootcert"] = self.database_sslrootcert
+        # Safe on every Supabase connection type, and required if someone points
+        # DATABASE_URL at the transaction pooler (port 6543).
+        args["prepare_threshold"] = None
+        return args
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+@lru_cache
+def get_llm_settings() -> LLMSettings:
+    return LLMSettings()

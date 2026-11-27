@@ -1,0 +1,209 @@
+# ClearClaim
+
+AI-assisted health-insurance claims review — **demo**. This repository contains the
+foundation only: a dashboard, a typed API, and a database schema for **synthetic** demo
+claims. It contains no real patient information and makes no LLM calls.
+
+```
+frontend/         Next.js 16 (App Router) + TypeScript + Tailwind CSS v4
+backend/          FastAPI + SQLAlchemy 2 + Alembic (Python 3.12+)
+  app/            config, db, models, schemas, routers
+  alembic/        migrations (0001: pgvector extension + claims table + RLS)
+  tests/          pytest suite
+```
+
+Database: **Supabase** (hosted Postgres with pgvector). The backend connects to it
+directly over Postgres with SQLAlchemy and Alembic. No Supabase client SDK or API keys are
+used, and the browser never talks to the database.
+
+Authentication: **Clerk**. Every dashboard page requires sign-in (`frontend/src/proxy.ts`),
+and every `/api/v1` route requires a valid Clerk session token, which the backend verifies
+itself against Clerk's public keys (`backend/app/auth.py`). `/health` routes stay public.
+
+## Prerequisites
+
+- Node.js 20.9+ (tested with 22) and npm
+- Python 3.12+ (tested with 3.13)
+- A Supabase project and its database password
+- No Clerk account needed to start: the Clerk CLI can create temporary development keys
+
+No LLM API keys are required. The API starts without a database configured; only
+`/health/ready` reports `not_ready` until `DATABASE_URL` is set.
+
+## Setup
+
+From the repository root:
+
+```bash
+# 1. Backend
+cd backend
+python -m venv .venv
+# Windows:  .venv\Scripts\activate      macOS/Linux:  source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env     # then set DATABASE_URL (see "Connecting to Supabase")
+alembic upgrade head     # creates the schema in your Supabase project
+cd ..
+
+# 2. Frontend
+cd frontend
+npm install
+cd ..
+```
+
+The API base URL defaults to `http://localhost:8000`; override it in `frontend/.env.local`.
+
+### Setting up Clerk
+
+1. **Frontend keys.** In `frontend/`, run `npx -y clerk@latest init`. Without a Clerk
+   account it creates an unclaimed development application and writes
+   `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` to `frontend/.env.local`.
+   To use your own Clerk application instead, put its keys there (Clerk dashboard →
+   API keys).
+2. **Backend key.** Add the same publishable key to `backend/.env`:
+   ```
+   CLERK_PUBLISHABLE_KEY=pk_test_...   # value of NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+   ```
+   It is public, not a secret. The API uses it to find your Clerk instance and verify
+   session tokens. The backend never needs `CLERK_SECRET_KEY`. Without it, `/api/v1`
+   returns 503 with a message saying what to set.
+3. **Allowed origins.** Tokens are only accepted when their `azp` (the site that requested
+   them) is in `CLERK_AUTHORIZED_PARTIES`, which defaults to `CORS_ORIGINS`. Make sure the
+   address you open the dashboard at is listed there.
+4. **Claim the app** (optional, when you want to keep it): run
+   `npx -y clerk@latest auth login` in `frontend/`. Unclaimed development apps are
+   temporary.
+
+Restart the backend after editing `backend/.env`. Next.js picks up `.env.local` changes
+on its own.
+
+### Connecting to Supabase
+
+1. In the Supabase dashboard, open your project and click **Connect**.
+2. Copy the **Session pooler** connection string. It looks like
+   `postgresql://postgres.<project-ref>:[YOUR-PASSWORD]@aws-<n>-<region>.pooler.supabase.com:5432/postgres`.
+   Copy the host exactly: `aws-<n>` is a cluster index, not something to guess.
+3. Paste it as `DATABASE_URL` in `backend/.env` and replace `[YOUR-PASSWORD]` with the
+   database password (reset it under Database settings if needed). Percent-encode
+   special characters in the password.
+4. Run `alembic upgrade head`, start the API, and check that
+   `http://localhost:8000/health/ready` returns `"status": "ready"`.
+
+Why the session pooler: it works on IPv4 networks (the direct `db.<ref>.supabase.co` host
+is IPv6-only unless you buy the IPv4 add-on), and it supports prepared statements and DDL,
+so one URL serves both the API and migrations. On IPv6 you may use the direct connection
+string instead. The app disables prepared statements, so the transaction pooler (port
+6543) also works, but session mode is the recommended default.
+
+Connections use `sslmode=require` by default. For full certificate verification, download
+the CA from Database settings and set `DATABASE_SSLMODE=verify-full` and
+`DATABASE_SSLROOTCERT=<path>`.
+
+## Run
+
+In two terminals:
+
+```bash
+# Backend: http://localhost:8000  (interactive docs at /docs, OpenAPI at /openapi.json)
+cd backend && uvicorn app.main:app --reload
+
+# Frontend: http://localhost:3000
+cd frontend && npm run dev
+```
+
+The dashboard loads demo claims from the backend. If the backend is down, it shows an
+error state with a retry button.
+
+### API
+
+| Method | Path                  | Purpose                                                        |
+| ------ | --------------------- | -------------------------------------------------------------- |
+| GET    | `/health`             | Liveness. Always 200 while the process is up; no DB access.    |
+| GET    | `/health/ready`       | Readiness. 200 when the DB is reachable, `vector` is installed, and migrations ran; else 503 with the reason. |
+| GET    | `/api/v1/claims/demo` | Fixed set of synthetic claims (typed `DemoClaimsResponse`). **Requires** `Authorization: Bearer <Clerk session token>`; 401 without a valid one. |
+
+To call `/api/v1` from `/docs`, click **Authorize** and paste a session token. In the
+browser console of the signed-in dashboard, `await window.Clerk.session.getToken()` gives
+one (it is valid for 60 seconds).
+
+## Migrations
+
+Alembic reads the connection from `DATABASE_URL` (never from `alembic.ini`) and uses the
+same SSL settings as the API.
+
+```bash
+cd backend
+alembic upgrade head                              # apply all migrations
+alembic downgrade -1                              # roll back one
+alembic revision --autogenerate -m "add thing"    # new migration from model changes
+alembic check                                     # fail if models and migrations drift
+```
+
+The initial migration:
+
+- enables the `vector` extension in Supabase's `extensions` schema, so embeddings can live
+  in the same database later (column type `extensions.vector(n)`);
+- creates `claims`, with a `CHECK (is_synthetic)` constraint that rejects any row not
+  marked as synthetic demo data. No seed data is included;
+- turns on row-level security (RLS) for `claims` and `alembic_version` with no policies,
+  and revokes all grants from Supabase's `anon` and `authenticated` roles. These tables
+  live in the `public` schema, which Supabase can expose through its Data API; this keeps
+  them unreachable with the publishable key. The backend connects as `postgres`, which
+  bypasses RLS. Every future table in `public` should do the same.
+
+Manage the schema only through Alembic. Changes made in the Supabase table editor show up
+as drift in `alembic check`.
+
+## Environment variables
+
+Real values go in git-ignored files. Only `.env.example` templates may be committed
+(the root and frontend `.gitignore` files ignore `.env` and `.env.*` except `.env.example`).
+
+**Backend** (`backend/.env`)
+
+| Variable               | Default                 | Notes |
+| ---------------------- | ----------------------- | ----- |
+| `ENVIRONMENT`          | `local`                 | `local` \| `test` \| `staging` \| `production` |
+| `DATABASE_URL`         | *(unset)*               | Supabase session pooler string. **Secret** (contains the DB password). `postgresql://` is rewritten to the psycopg 3 driver automatically |
+| `DATABASE_SSLMODE`     | `require`               | `require` \| `verify-full` (needs `DATABASE_SSLROOTCERT`) \| `verify-ca` \| `prefer` \| `disable` |
+| `DATABASE_SSLROOTCERT` | *(empty)*               | Path to the Supabase CA certificate |
+| `CORS_ORIGINS`         | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated browser origins allowed to call the API |
+| `CLERK_PUBLISHABLE_KEY` | *(unset)*              | Same value as the frontend's `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`. Public. Required for `/api/v1` (503 without it) |
+| `CLERK_AUTHORIZED_PARTIES` | *(= `CORS_ORIGINS`)* | Comma-separated origins accepted in a token's `azp` claim |
+| `LLM_PROVIDER`         | `none`                  | `none` \| `openai` \| `anthropic` \| `azure_openai` \| `openai_compatible` |
+| `LLM_MODEL`            | *(empty)*               | Model identifier for the chosen provider |
+| `LLM_API_KEY`          | *(empty)*               | Secret. Never commit. Not needed while provider is `none` |
+| `LLM_BASE_URL`         | *(empty)*               | For self-hosted or OpenAI-compatible endpoints |
+| `LLM_TIMEOUT_SECONDS`  | `30`                    | |
+
+The LLM settings are a provider-neutral boundary (`app/config.py`, `LLMSettings`).
+Nothing calls an LLM yet; `/health` reports `llm_configured: false` until a provider and
+model are set.
+
+**Frontend** (`frontend/.env.local`)
+
+| Variable                   | Default                 | Notes |
+| -------------------------- | ----------------------- | ----- |
+| `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:8000` | Inlined into the browser bundle at build time; never put secrets here (no DB URL, no Supabase secret key) |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | *(written by `clerk init`)* | Public Clerk key |
+| `CLERK_SECRET_KEY` | *(written by `clerk init`)* | **Secret.** Server-side only; never prefix with `NEXT_PUBLIC_` |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL` | `/sign-in`, `/sign-up` | Written to `frontend/.env` by `clerk init`; non-secret |
+
+## Tests and checks
+
+```bash
+# Backend
+cd backend
+pytest              # health, readiness, config, auth, demo-claims tests; no database or Clerk needed
+ruff check .        # lint
+ruff format --check .
+
+# Frontend
+cd frontend
+npm run lint
+npm run typecheck
+npm run build
+```
+
+Backend tests substitute the database probe, so they run without Supabase or a
+`backend/.env`. One test points the real probe at a closed port to confirm readiness
+fails cleanly with a 503.
