@@ -64,6 +64,14 @@ class Settings(BaseSettings):
     # Origins allowed in a token's `azp` claim. Defaults to CORS_ORIGINS.
     clerk_authorized_parties: Annotated[list[str] | None, NoDecode] = None
 
+    # --- Supabase Storage (claim document uploads) ----------------------------
+    # Project URL, e.g. https://<ref>.supabase.co. The service-role key is a
+    # SECRET: it bypasses RLS, so it lives in backend/.env only and never reaches
+    # the browser. Unset is allowed: upload endpoints then answer 503.
+    supabase_url: str | None = None
+    supabase_service_role_key: SecretStr | None = None
+    storage_bucket: str = "claim-documents"
+
     @field_validator("cors_origins", "clerk_authorized_parties", mode="before")
     @classmethod
     def _split_csv(cls, value: object) -> object:
@@ -72,7 +80,9 @@ class Settings(BaseSettings):
             return [item.strip() for item in value.split(",") if item.strip()]
         return value
 
-    @field_validator("clerk_publishable_key", mode="before")
+    @field_validator(
+        "clerk_publishable_key", "supabase_url", "supabase_service_role_key", mode="before"
+    )
     @classmethod
     def _blank_is_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

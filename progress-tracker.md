@@ -7,7 +7,7 @@ This file tracks feature-by-feature progress of the ClearClaim workspace UI buil
 - Use synthetic demo data only.
 - Reuse the existing API (`GET /api/v1/claims/demo`, Clerk-protected) and do not invent backend behaviour.
 - Reviewer decisions are stored in the browser only, because there is no decision API yet.
-- Uploads are not sent anywhere, because there is no upload API.
+- Uploads go to the upload API (F12): files in a private Supabase Storage bucket, metadata in `claim_documents`. Only synthetic or sample documents may be uploaded.
 - Automated findings are never presented as coverage decisions.
 - Evidence, automated findings and reviewer decisions are visually distinct.
 
@@ -26,6 +26,7 @@ This file tracks feature-by-feature progress of the ClearClaim workspace UI buil
 | F9 | Activity page | Done (browser check pending in F11) | 2026-11-27 |
 | F10 | Profile and Settings pages | Done (browser check pending in F11) | 2026-11-27 |
 | F11 | Quality pass: empty / loading / error states, keyboard access, responsive checks, lint, typecheck, build, tests | Planned | 2026-11-27 |
+| F12 | Claim packet upload: real uploads with per-file type, progress, retry; files listed on the claim | Done (not run end to end: Supabase Storage keys not set, migration 0002 not applied) | 2026-11-27 |
 
 ## Feature log
 
@@ -303,3 +304,43 @@ Verification
 
 Notes / limitations
 -
+
+### F12 Claim packet upload
+
+Status: Done (not run end to end: Supabase Storage keys not set, migration 0002 not applied)
+
+Changes
+- Backend: `POST/GET /api/v1/claims/{claim_number}/documents` and `DELETE .../{id}`, behind Clerk auth. There is one file per request.
+- Server-side validation: PDF/JPG/PNG/TIFF by extension, with magic bytes that must match the extension, at most 20 MB, not empty, one of 4 kinds (bill, discharge summary, prescription, policy), and a known claim. Errors carry a readable `detail`.
+- Files go to a private Supabase Storage bucket `claim-documents` via the REST API and the service-role key. Metadata goes to the new `claim_documents` table (RLS on, API roles revoked). If the database write fails, the stored object is deleted. On delete, the row is kept if Storage fails.
+- Migration 0002 creates the table and the bucket. The bucket step is skipped when the `storage` schema is absent.
+- New settings `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `STORAGE_BUCKET`. Without them, upload endpoints return 503. CORS now allows POST and DELETE.
+- Upload page:
+  - Per-file document type, defaulting from the top select.
+  - Per-file states: ready, waiting, uploading (progress bar and %), uploaded (with a link to the claim), failed (message, Retry, Remove).
+  - At most 10 files per batch, 2 uploads at a time, and a live summary.
+  - A warning before leaving the page mid-upload.
+  - An "Uploaded to <claim>" panel.
+  - The notice now says to use synthetic or sample documents only.
+- Claim details: the Documents section shows for every claim. It merges seeded record documents with uploads, groups them by type, and lets you remove uploads with an inline confirmation.
+
+Files
+- backend/app/config.py, main.py, models.py, schemas.py
+- backend/app/documents.py, storage.py, routers/documents.py (new)
+- backend/alembic/versions/0002_claim_documents.py (new)
+- backend/tests/test_documents.py (new)
+- backend/pyproject.toml (httpx is now a runtime dependency; python-multipart added)
+- frontend/src/lib/api.ts, claims.ts, use-claim-documents.ts (new)
+- frontend/src/components/workspace/upload-form.tsx
+- frontend/src/components/claim/documents-section.tsx, claim-detail-view.tsx
+- README.md
+
+Verification
+- Backend: pytest 53 passed (21 new); ruff check and ruff format are clean.
+- Migration 0002 renders as offline SQL (`alembic upgrade 0001:0002 --sql`). It has not been applied.
+- Frontend: lint, typecheck and `next build` pass.
+- Not yet run against real Supabase Storage or viewed in a browser.
+
+Notes / limitations
+- `backend/.env.example` was not updated, because the session couldn't access it. Add the three new variables there.
+- Uploaded files can't be previewed or downloaded yet. Contents are not extracted.

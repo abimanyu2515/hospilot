@@ -8,13 +8,14 @@ claims. It contains no real patient information and makes no LLM calls.
 frontend/         Next.js 16 (App Router) + TypeScript + Tailwind CSS v4
 backend/          FastAPI + SQLAlchemy 2 + Alembic (Python 3.12+)
   app/            config, db, models, schemas, routers
-  alembic/        migrations (0001: pgvector extension + claims table + RLS)
+  alembic/        migrations (0001: pgvector + claims + RLS; 0002: claim_documents + storage bucket)
   tests/          pytest suite
 ```
 
 Database: **Supabase** (hosted Postgres with pgvector). The backend connects to it
-directly over Postgres with SQLAlchemy and Alembic. No Supabase client SDK or API keys are
-used, and the browser never talks to the database.
+directly over Postgres with SQLAlchemy and Alembic, and stores uploaded claim documents in
+a private Supabase Storage bucket through the Storage REST API with the service-role key.
+No Supabase client SDK is used, and the browser never talks to the database or Storage.
 
 Authentication: **Clerk**. Every dashboard page requires sign-in (`frontend/src/proxy.ts`),
 and every `/api/v1` route requires a valid Clerk session token, which the backend verifies
@@ -88,6 +89,22 @@ on its own.
 4. Run `alembic upgrade head`, start the API, and check that
    `http://localhost:8000/health/ready` returns `"status": "ready"`.
 
+#### Document uploads (Supabase Storage)
+
+Migration 0002 creates a **private** bucket named `claim-documents` (20 MB per file;
+PDF, JPEG, PNG, and TIFF only). To let the API write to it, add the following to `backend/.env`:
+
+```
+SUPABASE_URL=https://<project-ref>.supabase.co          # Project settings → API → Project URL
+SUPABASE_SERVICE_ROLE_KEY=...                          # Project settings → API keys → service_role / secret key
+```
+
+The service-role key is a **secret** that bypasses RLS. Keep it in `backend/.env` only and
+never put it in the frontend. Without these settings, the document endpoints return 503
+with a message saying what to set. If the migration ran somewhere without a `storage`
+schema (plain Postgres), create the bucket by hand in Storage → New bucket, keeping it
+private.
+
 Why the session pooler: it works on IPv4 networks (the direct `db.<ref>.supabase.co` host
 is IPv6-only unless you buy the IPv4 add-on), and it supports prepared statements and DDL,
 so one URL serves both the API and migrations. On IPv6 you may use the direct connection
@@ -120,6 +137,9 @@ error state with a retry button.
 | GET    | `/health`             | Liveness. Always 200 while the process is up; no DB access.    |
 | GET    | `/health/ready`       | Readiness. 200 when the DB is reachable, `vector` is installed, and migrations ran; else 503 with the reason. |
 | GET    | `/api/v1/claims/demo` | Fixed set of synthetic claims (typed `DemoClaimsResponse`). **Requires** `Authorization: Bearer <Clerk session token>`; 401 without a valid one. |
+| GET    | `/api/v1/claims/{claim_number}/documents` | Documents uploaded to a claim, newest first. |
+| POST   | `/api/v1/claims/{claim_number}/documents` | Upload **one** file (multipart: `file`, `kind` = `bill` \| `discharge_summary` \| `prescription` \| `policy`). PDF/JPG/PNG/TIFF, contents checked against the extension, max 20 MB. 201, or 413 / 415 / 422 / 404 with a readable `detail`. |
+| DELETE | `/api/v1/claims/{claim_number}/documents/{id}` | Remove an uploaded document and its stored file. 204. |
 
 To call `/api/v1` from `/docs`, click **Authorize** and paste a session token. In the
 browser console of the signed-in dashboard, `await window.Clerk.session.getToken()` gives
@@ -169,6 +189,9 @@ Real values go in git-ignored files. Only `.env.example` templates may be commit
 | `CORS_ORIGINS`         | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated browser origins allowed to call the API |
 | `CLERK_PUBLISHABLE_KEY` | *(unset)*              | Same value as the frontend's `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`. Public. Required for `/api/v1` (503 without it) |
 | `CLERK_AUTHORIZED_PARTIES` | *(= `CORS_ORIGINS`)* | Comma-separated origins accepted in a token's `azp` claim |
+| `SUPABASE_URL`         | *(unset)*               | Project URL, for document storage. Required for upload endpoints (503 without it) |
+| `SUPABASE_SERVICE_ROLE_KEY` | *(unset)*          | **Secret.** Service-role key used server-side to write to the private bucket |
+| `STORAGE_BUCKET`       | `claim-documents`       | Storage bucket for uploads (created by migration 0002) |
 | `LLM_PROVIDER`         | `none`                  | `none` \| `openai` \| `anthropic` \| `azure_openai` \| `openai_compatible` |
 | `LLM_MODEL`            | *(empty)*               | Model identifier for the chosen provider |
 | `LLM_API_KEY`          | *(empty)*               | Secret. Never commit. Not needed while provider is `none` |

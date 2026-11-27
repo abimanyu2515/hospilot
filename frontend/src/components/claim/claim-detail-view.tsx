@@ -101,9 +101,11 @@ function ClaimDetail({ claim }: { claim: WorkspaceClaim }) {
             </Panel>
           </section>
 
+          {/* Shown for every claim: uploads can arrive before a review record exists. */}
+          <DocumentsSection claimNumber={claim.claim_number} documents={d?.documents ?? []} />
+
           {d ? (
             <>
-              <DocumentsSection documents={d.documents} />
               <EvidenceSection fields={d.extracted} documents={d.documents} />
               <PolicyChecks checks={d.checks} documents={d.documents} />
               <FlagsSection flags={d.flags} documents={d.documents} />
@@ -112,7 +114,7 @@ function ClaimDetail({ claim }: { claim: WorkspaceClaim }) {
           ) : (
             <Panel>
               <EmptyState title="No review record yet">
-                Documents, checks, and history appear here once the claim has been processed.
+                Extracted information, checks, and history appear here once the claim has been processed.
               </EmptyState>
             </Panel>
           )}

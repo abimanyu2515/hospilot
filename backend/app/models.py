@@ -5,6 +5,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -21,6 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 
 CLAIM_STATUSES = ("received", "in_review", "needs_info", "approved", "denied")
+DOCUMENT_KINDS = ("bill", "discharge_summary", "prescription", "policy")
 
 
 class Claim(Base):
@@ -53,3 +55,29 @@ class Claim(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class ClaimDocument(Base):
+    """A file uploaded to a claim. The bytes live in Supabase Storage at `storage_path`.
+
+    `claim_number` has no foreign key: the demo claims are served from memory
+    (see `app/routers/claims.py`), so the router validates it instead.
+    """
+
+    __tablename__ = "claim_documents"
+    __table_args__ = (
+        UniqueConstraint("storage_path", name="uq_claim_documents_storage_path"),
+        CheckConstraint(f"kind IN {DOCUMENT_KINDS!r}", name="ck_claim_documents_kind"),
+        CheckConstraint("size_bytes > 0", name="ck_claim_documents_size_positive"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    claim_number: Mapped[str] = mapped_column(String(32), index=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    original_filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    storage_path: Mapped[str] = mapped_column(String(300))
+    # Clerk user id (`sub`) of the uploader.
+    uploaded_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

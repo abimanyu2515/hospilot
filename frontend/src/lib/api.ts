@@ -68,18 +68,133 @@ export async function fetchDemoClaims(
 }
 
 async function describeFailure(response: Response): Promise<string> {
-  // FastAPI errors carry a human-readable `detail`; prefer it when present.
-  let detail: string | undefined;
+  let body: unknown;
   try {
-    const body: unknown = await response.json();
-    if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
-      detail = body.detail;
-    }
+    body = await response.json();
   } catch {
     // Not JSON; fall through to the status-based message.
   }
-  if (response.status === 401) {
+  return failureMessage(response.status, response.statusText, body);
+}
+
+function failureMessage(status: number, statusText: string, body: unknown): string {
+  // FastAPI errors carry a human-readable `detail`; prefer it when present.
+  const detail =
+    body && typeof body === "object" && "detail" in body && typeof body.detail === "string"
+      ? body.detail
+      : undefined;
+  if (status === 401) {
     return detail ?? "The API didn't accept your sign-in. Sign out and back in, then try again.";
   }
-  return detail ?? `The API responded with ${response.status} ${response.statusText}.`;
+  if (status === 413) {
+    return detail ?? "Files must be 20 MB or smaller. Split or compress the file and try again.";
+  }
+  return detail ?? `The API responded with ${status}${statusText ? ` ${statusText}` : ""}.`;
+}
+
+// --- Claim documents ---------------------------------------------------------
+
+/** Document types the upload API accepts. Mirrors DocumentKind in backend/app/schemas.py. */
+export type UploadKind = "bill" | "discharge_summary" | "prescription" | "policy";
+
+export const UPLOAD_KINDS: UploadKind[] = ["bill", "discharge_summary", "prescription", "policy"];
+
+export interface UploadedDocument {
+  id: string;
+  claim_number: string;
+  kind: UploadKind;
+  original_filename: string;
+  content_type: string;
+  size_bytes: number;
+  /** Clerk user id of the uploader. */
+  uploaded_by: string;
+  created_at: string; // ISO datetime
+}
+
+export interface ClaimDocumentsResponse {
+  documents: UploadedDocument[];
+  total: number;
+}
+
+function documentsUrl(claimNumber: string) {
+  return `${API_BASE_URL}/api/v1/claims/${encodeURIComponent(claimNumber)}/documents`;
+}
+
+async function authedFetch(url: string, token: string, init: RequestInit = {}): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      cache: "no-store",
+      headers: { ...init.headers, Authorization: `Bearer ${token}` },
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new ApiError(`Can't reach the ClearClaim API at ${API_BASE_URL}.`);
+  }
+  if (!response.ok) throw new ApiError(await describeFailure(response), response.status);
+  return response;
+}
+
+export async function listClaimDocuments(
+  token: string,
+  claimNumber: string,
+  signal?: AbortSignal,
+): Promise<ClaimDocumentsResponse> {
+  const response = await authedFetch(documentsUrl(claimNumber), token, { signal });
+  return (await response.json()) as ClaimDocumentsResponse;
+}
+
+export async function deleteClaimDocument(
+  token: string,
+  claimNumber: string,
+  documentId: string,
+): Promise<void> {
+  await authedFetch(`${documentsUrl(claimNumber)}/${encodeURIComponent(documentId)}`, token, {
+    method: "DELETE",
+  });
+}
+
+/**
+ * Uploads one file. Uses XMLHttpRequest because fetch has no upload-progress
+ * events. `onProgress` receives 0–1.
+ */
+export function uploadClaimDocument(
+  token: string,
+  claimNumber: string,
+  kind: UploadKind,
+  file: File,
+  { onProgress, signal }: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {},
+): Promise<UploadedDocument> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", documentsUrl(claimNumber));
+    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.responseType = "json";
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(xhr.response as UploadedDocument);
+      } else {
+        reject(new ApiError(failureMessage(xhr.status, xhr.statusText, xhr.response), xhr.status));
+      }
+    };
+    xhr.onerror = () =>
+      reject(new ApiError(`Can't reach the ClearClaim API at ${API_BASE_URL}. Check your connection and retry.`));
+    xhr.ontimeout = () => reject(new ApiError("The upload took too long. Retry when your connection is steadier."));
+    xhr.onabort = () => reject(new DOMException("Upload cancelled", "AbortError"));
+
+    if (signal) {
+      if (signal.aborted) return reject(new DOMException("Upload cancelled", "AbortError"));
+      signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    }
+
+    const form = new FormData();
+    form.append("kind", kind);
+    form.append("file", file, file.name);
+    xhr.send(form);
+  });
 }

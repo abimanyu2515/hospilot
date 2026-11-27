@@ -1,9 +1,11 @@
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.auth import require_user
 from app.config import get_settings
-from app.routers import claims, health
+from app.db import DatabaseNotConfiguredError
+from app.routers import claims, documents, health
 
 
 def create_app() -> FastAPI:
@@ -19,9 +21,15 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_methods=["GET"],
+        allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
+
+    @app.exception_handler(DatabaseNotConfiguredError)
+    async def _database_not_configured(_: Request, exc: DatabaseNotConfiguredError):
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"detail": str(exc)}
+        )
 
     app.include_router(health.router)
 
@@ -35,6 +43,7 @@ def create_app() -> FastAPI:
         },
     )
     v1.include_router(claims.router)
+    v1.include_router(documents.router)
     app.include_router(v1)
     return app
 
