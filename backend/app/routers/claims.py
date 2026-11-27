@@ -1,9 +1,24 @@
 from datetime import date
 from decimal import Decimal
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
-from app.schemas import ClaimSummary, DemoClaimsResponse
+from app.auth import AuthenticatedUser, require_user
+from app.db import get_session
+from app.models import ClaimTransaction
+from app.schemas import (
+    ClaimSummary,
+    ClaimTransactionListResponse,
+    DemoClaimsResponse,
+    TransactionOut,
+    TransactionStatus,
+    TransactionSummary,
+    TransactionSummaryAmounts,
+    TransactionType,
+)
 
 router = APIRouter(prefix="/claims", tags=["claims"])
 
@@ -108,4 +123,93 @@ def list_demo_claims() -> DemoClaimsResponse:
         claims=list(DEMO_CLAIMS),
         total=len(DEMO_CLAIMS),
         notice="Synthetic demo data. Contains no real patient information.",
+    )
+
+
+KNOWN_CLAIMS = frozenset(c.claim_number for c in DEMO_CLAIMS)
+DbSession = Annotated[Session, Depends(get_session)]
+CurrentUser = Annotated[AuthenticatedUser, Depends(require_user)]
+
+
+def _known_claim(claim_number: Annotated[str, Path(max_length=32)]) -> str:
+    if claim_number not in KNOWN_CLAIMS:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"There's no claim {claim_number}. Choose another claim."
+        )
+    return claim_number
+
+
+@router.get(
+    "/{claim_number}/transactions",
+    response_model=ClaimTransactionListResponse,
+    summary="List a claim's transactions",
+)
+def list_claim_transactions(
+    claim_number: Annotated[str, Depends(_known_claim)],
+    session: DbSession,
+    user: CurrentUser,
+    transaction_type: Annotated[TransactionType | None, Query(alias="type")] = None,
+    transaction_status: Annotated[TransactionStatus | None, Query(alias="status")] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ClaimTransactionListResponse:
+    filters = [ClaimTransaction.claim_number == claim_number]
+    if transaction_type is not None:
+        filters.append(ClaimTransaction.transaction_type == transaction_type)
+    if transaction_status is not None:
+        filters.append(ClaimTransaction.status == transaction_status)
+    total = session.scalar(select(func.count()).select_from(ClaimTransaction).where(*filters)) or 0
+    rows = session.scalars(
+        select(ClaimTransaction)
+        .where(*filters)
+        .order_by(ClaimTransaction.occurred_at.desc(), ClaimTransaction.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    grouped = session.execute(
+        select(
+            ClaimTransaction.transaction_type,
+            ClaimTransaction.status,
+            func.sum(ClaimTransaction.amount),
+            func.count(),
+        )
+        .where(ClaimTransaction.claim_number == claim_number)
+        .group_by(ClaimTransaction.transaction_type, ClaimTransaction.status)
+    ).all()
+    sums: dict[tuple[str, str], Decimal] = {}
+    for kind, row_status, amount_sum, _count in grouped:
+        sums[(kind, row_status)] = Decimal(amount_sum)
+
+    def amount_for(types: tuple[str, ...], row_status: str) -> Decimal | None:
+        matching = [sums[(kind, row_status)] for kind in types if (kind, row_status) in sums]
+        return sum(matching, Decimal("0")) if matching else None
+
+    def amounts_for(types: tuple[str, ...]) -> TransactionSummaryAmounts:
+        return TransactionSummaryAmounts(
+            recorded=amount_for(types, "recorded"),
+            estimated=amount_for(types, "estimated"),
+            pending=amount_for(types, "pending"),
+        )
+
+    billed = amounts_for(("billed",))
+    approved = amounts_for(("billed", "adjustment"))
+    paid = amounts_for(("insurer_payment",))
+    outstanding = (
+        max(Decimal("0"), approved.recorded - paid.recorded)
+        if approved.recorded is not None and paid.recorded is not None
+        else None
+    )
+    return ClaimTransactionListResponse(
+        transactions=[TransactionOut.model_validate(row) for row in rows],
+        total=total,
+        summary=TransactionSummary(
+            billed=billed,
+            approved=approved,
+            paid=paid,
+            outstanding=TransactionSummaryAmounts(
+                recorded=outstanding,
+                estimated=None,
+                pending=None,
+            ),
+        ),
     )

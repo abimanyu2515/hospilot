@@ -1,11 +1,14 @@
 "use client";
 
+import { useMemo } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
 import { formatShortDate } from "@/lib/claims";
-import type { WorkspaceClaim } from "@/lib/demo/types";
+import type { ClaimFlag, WorkspaceClaim } from "@/lib/demo/types";
 import { useClaimExtractions } from "@/lib/use-claim-extractions";
+import { computeFlags } from "@/lib/demo/flag-computation";
+import { flagResolutionStore } from "@/lib/demo/flag-resolution-store";
 import { StatusBadge } from "@/components/status-badge";
 import { KindLabel } from "@/components/ui/kind-label";
 import { Panel } from "@/components/ui/page-header";
@@ -17,7 +20,8 @@ import { EvidenceSection } from "./evidence-section";
 import { ExtractionSection } from "./extraction-section";
 import { FlagsSection } from "./flags-section";
 import { PatientStatusCard } from "./patient-status";
-import { PolicyChecks } from "./policy-checks";
+import { CoverageChecks } from "./policy-checks";
+import { TransactionsSection } from "./transactions-section";
 import { AuditHistory, ReviewerActions } from "./reviewer-actions";
 import { TimelineSection } from "./timeline-section";
 
@@ -46,12 +50,53 @@ function NotFound({ claimNumber }: { claimNumber: string }) {
 
 function ClaimDetail({ claim }: { claim: WorkspaceClaim }) {
   const d = claim.detail;
-  const localDecisions = claim.decisions.filter((x) => x.origin === "local");
+  const reviewerDecisions = claim.decisions.filter((x) => x.origin === "local");
   const extractions = useClaimExtractions(claim.claim_number);
   const extractionStatus =
     extractions.state.kind === "ready"
       ? Object.fromEntries(extractions.state.extractions.map((e) => [e.document_id, e]))
       : {};
+  // Changes whenever the evidence the policy checks use may have changed.
+  const evidenceRevision =
+    extractions.state.kind === "ready"
+      ? extractions.state.extractions
+          .map(
+            (e) =>
+              `${e.document_id}:${e.status}:${e.fields.map((f) => `${f.id}/${f.review ?? ""}/${f.reviewed_at ?? ""}/${f.corrected_value ?? ""}`).join(",")}`,
+          )
+          .join(";")
+      : "";
+
+  // Compute flags from documents + extraction + claim as filed, then merge with
+  // any seeded flags from the demo record. Dedupe by flag id.
+  const computedFlags = useMemo<ClaimFlag[]>(() => {
+    if (!d) return [];
+    const computed = computeFlags({
+      claim: {
+        claim_number: claim.claim_number,
+        member_reference: claim.member_reference,
+        provider_name: claim.provider_name,
+        service_date: claim.service_date,
+        procedure_code: claim.procedure_code,
+        diagnosis_code: claim.diagnosis_code,
+        billed_amount: claim.billed_amount,
+        currency: claim.currency,
+        status: claim.status,
+        is_synthetic: claim.is_synthetic,
+      },
+      documents: d.documents,
+      extracted: d.extracted,
+    });
+    const byId = new Map<string, ClaimFlag>();
+    for (const f of [...d.flags, ...computed]) {
+      if (!byId.has(f.id)) byId.set(f.id, f);
+    }
+    return Array.from(byId.values());
+  }, [claim, d]);
+
+  const flagResolutions = flagResolutionStore
+    .getSnapshot()
+    .filter((r) => r.claimNumber === claim.claim_number);
 
   return (
     <div className="space-y-6">
@@ -81,6 +126,12 @@ function ClaimDetail({ claim }: { claim: WorkspaceClaim }) {
             <dd className="font-semibold">{claim.updatedAt ? formatShortDate(claim.updatedAt) : "None"}</dd>
           </div>
         </dl>
+        <Link
+          href={`/copilot?claim=${encodeURIComponent(claim.claim_number)}`}
+          className="mt-4 inline-flex min-h-11 items-center rounded-md bg-action px-4 text-sm font-semibold text-paper hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+        >
+          Ask the AI copilot
+        </Link>
       </div>
 
       {/* Key to the three kinds of information used on this page */}
@@ -119,17 +170,27 @@ function ClaimDetail({ claim }: { claim: WorkspaceClaim }) {
           {/* Shown for every claim: reads of the documents uploaded through the API. */}
           <ExtractionSection claimNumber={claim.claim_number} data={extractions} />
 
+          {/* Shown for every claim: checked against the configured policy by the API. */}
+          <CoverageChecks claimNumber={claim.claim_number} revision={evidenceRevision} />
+
+          {/* Shown for every claim: a read-only money ledger of billed charges, insurer
+              payments, patient responsibility, and adjustments. */}
+          <TransactionsSection claimNumber={claim.claim_number} currency={claim.currency} />
+
           {d ? (
             <>
               <EvidenceSection fields={d.extracted} documents={d.documents} />
-              <PolicyChecks checks={d.checks} documents={d.documents} />
-              <FlagsSection flags={d.flags} documents={d.documents} />
-              <TimelineSection events={d.timeline} localDecisions={localDecisions} />
+              <FlagsSection
+                flags={computedFlags}
+                documents={d.documents}
+                claimNumber={claim.claim_number}
+              />
+              <TimelineSection events={d.timeline} reviewerDecisions={reviewerDecisions} />
             </>
           ) : (
             <Panel>
               <EmptyState title="No review record yet">
-                Extracted information, checks, and history appear here once the claim has been processed.
+                Extracted information, flags, and history appear here once the claim has been processed.
               </EmptyState>
             </Panel>
           )}
@@ -138,7 +199,12 @@ function ClaimDetail({ claim }: { claim: WorkspaceClaim }) {
         <div className="space-y-6 lg:col-span-4">
           <PatientStatusCard claim={claim} />
           <ReviewerActions claim={claim} />
-          <AuditHistory decisions={claim.decisions} />
+          <div id="audit-history" className="scroll-mt-24">
+            <AuditHistory
+              decisions={claim.decisions}
+              flagResolutions={flagResolutions}
+            />
+          </div>
         </div>
       </div>
     </div>

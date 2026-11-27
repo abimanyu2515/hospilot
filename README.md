@@ -3,7 +3,7 @@
 AI-assisted health-insurance claims review — **demo**. This repository contains the
 reviewer workspace, a typed API, document uploads, and automated reading of uploaded
 documents for **synthetic** demo claims. It contains no real patient information. The
-only LLM call is document extraction, and only when an LLM provider is configured.
+LLM is used for document extraction and claim chat, only when a provider is configured.
 
 ```
 frontend/         Next.js 16 (App Router) + TypeScript + Tailwind CSS v4
@@ -11,7 +11,9 @@ backend/          FastAPI + SQLAlchemy 2 + Alembic (Python 3.12+)
   app/            config, db, models, schemas, routers
   app/extraction/ document reading: PDF text, rule-based reader, LLM reader, cross-check
   alembic/        migrations (0001: pgvector + claims + RLS; 0002: claim_documents + storage bucket;
-                  0003: document_extractions + extracted_fields)
+                  0003: document_extractions + extracted_fields; 0004: coverage reviews;
+                  0005: reviewer decisions; 0006: claim transactions;
+                  0007: private AI chat history)
   demo-documents/ synthetic PDFs to upload (regenerate: python scripts/make_demo_documents.py)
   tests/          pytest suite
 ```
@@ -134,6 +136,13 @@ cd frontend && npm run dev
 The dashboard loads demo claims from the backend. If the backend is down, it shows an
 error state with a retry button.
 
+### Guided demo
+
+Sign in, open **AI copilot**, and choose **Start a two minute walkthrough**. It opens a
+synthetic claim, offers a sample question, and shows how to inspect cited evidence before
+you review the claim yourself. A configured LLM provider is required for live answers.
+The walkthrough never changes a claim automatically.
+
 ### API
 
 | Method | Path                  | Purpose                                                        |
@@ -141,12 +150,23 @@ error state with a retry button.
 | GET    | `/health`             | Liveness. Always 200 while the process is up; no DB access.    |
 | GET    | `/health/ready`       | Readiness. 200 when the DB is reachable, `vector` is installed, and migrations ran; else 503 with the reason. |
 | GET    | `/api/v1/claims/demo` | Fixed set of synthetic claims (typed `DemoClaimsResponse`). **Requires** `Authorization: Bearer <Clerk session token>`; 401 without a valid one. |
+| GET    | `/api/v1/claims/{claim_number}/chat` | Load this reviewer's private chat history, newest 50 messages by default; supports `limit` and `offset`. |
+| POST   | `/api/v1/claims/{claim_number}/chat` | Ask a claim question (up to 2,000 characters); streams a complete answer and checked citations as server sent events. Saves only after the answer and citations are validated. |
+| DELETE | `/api/v1/claims/{claim_number}/chat` | Delete this reviewer's chat history for the claim. 204. |
 | GET    | `/api/v1/claims/{claim_number}/documents` | Documents uploaded to a claim, newest first. |
 | POST   | `/api/v1/claims/{claim_number}/documents` | Upload **one** file (multipart: `file`, `kind` = `bill` \| `discharge_summary` \| `prescription` \| `policy`). PDF/JPG/PNG/TIFF, contents checked against the extension, max 20 MB. 201, or 413 / 415 / 422 / 404 with a readable `detail`. |
 | DELETE | `/api/v1/claims/{claim_number}/documents/{id}` | Remove an uploaded document, its stored file, and its extraction. 204. |
 | GET    | `/api/v1/claims/{claim_number}/extractions` | Extraction for every uploaded document: `status` (`not_started` \| `queued` \| `running` \| `done` \| `unreadable` \| `not_configured` \| `failed`), `detail`, and fields with value, page, snippet, confidence, `state` (`extracted` \| `uncertain` \| `not_found`), reason, and any review. |
 | POST   | `/api/v1/claims/{claim_number}/documents/{id}/extraction` | Read the document again (202). 409 if it's already being read, or if reviewed fields would be replaced and `?force=true` isn't set. |
 | PATCH  | `/api/v1/claims/{claim_number}/extracted-fields/{field_id}` | Review a field: `{"action": "correct" \| "confirm" \| "mark_uncertain" \| "clear", "value"?, "note"?}`. The original `value` is never changed; a correction goes in `corrected_value`. |
+| GET    | `/api/v1/claims/{claim_number}/coverage-checks` | Policy coverage checks against the sample policy CC-DEMO-2026 (`backend/app/coverage/policies/`). Each check has an `outcome` (`consistent` \| `potential_issue` \| `needs_information` \| `conflict` \| `not_applicable`), the exact clause, the evidence used with its source, uncertainty, and `routing` (`needs_review` \| `reviewed` \| `none`). Checks never decide coverage. |
+| PUT    | `/api/v1/claims/{claim_number}/coverage-checks/{rule_id}/review` | Mark a check as reviewed: `{"note": "..."}` (required, at most 500 characters). Doesn't change the outcome. The review goes stale when the evidence changes. |
+| DELETE | `/api/v1/claims/{claim_number}/coverage-checks/{rule_id}/review` | Remove a check's review. 204. |
+| GET    | `/api/v1/decisions` | List reviewer decisions, newest first; optional `claim_number` filter. |
+| POST   | `/api/v1/decisions` | Record a reviewer decision: `{"claim_number": "...", "action": "approve" \| "request_info" \| "reject", "rationale": "..."}`. Requires a rationale of at most 1,000 characters, attributes the signed-in reviewer, and updates the claim's effective status. |
+| GET    | `/api/v1/transactions` | Paginated transaction list; optional `type`, `status`, `claim_number`, `from_date`, and `to_date` filters. |
+| GET    | `/api/v1/claims/{claim_number}/transactions` | Paginated claim history, newest first, with optional `type` and `status` filters and status-aware totals. |
+| POST   | `/api/v1/transactions` | Add a synthetic ledger entry with a source/reference; validates the claim and currency. This records data only and never initiates a payment. |
 
 Uploading a document starts its extraction in the background. Only PDFs with selectable
 text are read. Images and scans are recorded as `unreadable` with a reason, since there's no OCR.
@@ -173,7 +193,8 @@ alembic check                                     # fail if models and migration
 ```
 
 Migration 0003 adds `document_extractions` and `extracted_fields`, with the same RLS
-lockdown. The initial migration:
+lockdown. Migration 0007 adds private reviewer chat conversations and messages, also
+with RLS enabled and direct `anon` and `authenticated` access revoked. The initial migration:
 
 - enables the `vector` extension in Supabase's `extensions` schema, so embeddings can live
   in the same database later (column type `extensions.vector(n)`);
@@ -207,16 +228,16 @@ Real values go in git-ignored files. Only `.env.example` templates may be commit
 | `SUPABASE_URL`         | *(unset)*               | Project URL, for document storage. Required for upload endpoints (503 without it) |
 | `SUPABASE_SERVICE_ROLE_KEY` | *(unset)*          | **Secret.** Service-role key used server-side to write to the private bucket |
 | `STORAGE_BUCKET`       | `claim-documents`       | Storage bucket for uploads (created by migration 0002) |
-| `LLM_PROVIDER`         | `none`                  | `openai_compatible` or `openai` for document extraction. `none` = extraction reports "isn't set up". `anthropic` / `azure_openai` aren't supported yet |
+| `LLM_PROVIDER`         | `none`                  | `openai_compatible` or `openai` for extraction and claim chat. `none` = AI features report "isn't set up". `anthropic` / `azure_openai` aren't supported yet |
 | `LLM_MODEL`            | *(empty)*               | Model identifier for the chosen provider |
 | `LLM_API_KEY`          | *(empty)*               | **Secret.** Never commit. Optional for a local Ollama |
 | `LLM_BASE_URL`         | *(empty)*               | OpenAI-compatible base URL (the app appends `/chat/completions`). Required for `openai_compatible` |
 | `LLM_TIMEOUT_SECONDS`  | `30`                    | |
-| `LLM_MAX_INPUT_CHARS`  | `60000`                 | Document text sent to the model is cut to this length, to stay inside free-tier limits |
+| `LLM_MAX_INPUT_CHARS`  | `60000`                 | Caps document text and the chat evidence context sent to the model |
 
 The LLM settings are a provider-neutral boundary (`app/config.py`, `LLMSettings`). Document
-extraction is the only caller. It uses one OpenAI-compatible adapter, so free-tier APIs
-work through configuration alone, for example:
+extraction and claim chat use one OpenAI-compatible adapter, so free-tier APIs work through
+configuration alone, for example:
 
 ```
 # Groq (free tier)
@@ -232,7 +253,10 @@ LLM_MODEL=gemini-2.5-flash
 LLM_API_KEY=...
 ```
 
-Upload only synthetic documents: extraction sends the document text to the provider.
+Upload only synthetic documents. Extraction sends document text to the provider. Claim chat
+sends the question and a bounded set of extracted values, snippets, policy clauses, and claim
+events, not the full document text. Answers cite the available evidence, and reviewers make
+all claim decisions and changes.
 `/health` reports `llm_configured: false` until a provider and model are set.
 
 **Frontend** (`frontend/.env.local`)

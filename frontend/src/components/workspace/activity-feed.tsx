@@ -25,9 +25,9 @@ interface Item {
   actor: { type: ActorType; name: string };
   text: string;
   detail?: string;
-  local?: boolean;
   /** True when this event is a reviewer's decision (approve / request info / reject). */
   decision?: boolean;
+  serverSaved?: boolean;
 }
 
 function filterOf(type: ActorType): Exclude<Filter, "all"> {
@@ -64,7 +64,7 @@ function collect(claims: WorkspaceClaim[]): Item[] {
           actor: { type: "reviewer" as const, name: d.reviewer },
           text: `${DECISION[d.action].past} the claim.`,
           detail: d.rationale,
-          local: true,
+          serverSaved: true,
           decision: true,
         })),
       ];
@@ -148,7 +148,7 @@ function Feed({ claims }: { claims: WorkspaceClaim[] }) {
                           <Link href={`/claims/${i.claimNumber}`} className="font-semibold text-action hover:underline">
                             {i.claimNumber}
                           </Link>
-                          {i.local && <span className="text-xs text-muted">Saved in this browser</span>}
+                          {i.serverSaved && <span className="text-xs text-muted">Saved to the server</span>}
                         </p>
                       </div>
                     </li>

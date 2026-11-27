@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { API_BASE_URL } from "@/lib/api";
-import { decisionStore } from "@/lib/demo/decision-store";
 import { Panel, PanelHeader } from "@/components/ui/page-header";
 
 interface Health {
@@ -46,7 +45,7 @@ export function SettingsPanels() {
     <div className="grid items-start gap-6 lg:grid-cols-2">
       <ConnectionPanel />
       <div className="space-y-6">
-        <LocalDataPanel />
+        <ServerDataPanel />
         <Panel className="p-5">
           <h2 className="font-semibold">Account</h2>
           <p className="mt-1 text-sm text-muted">Change your name, email, or password on your profile.</p>
@@ -138,58 +137,18 @@ function ConnectionPanel() {
   );
 }
 
-function LocalDataPanel() {
-  const decisions = useSyncExternalStore(
-    decisionStore.subscribe,
-    decisionStore.getSnapshot,
-    decisionStore.getServerSnapshot,
-  );
-  const [confirming, setConfirming] = useState(false);
-  const [cleared, setCleared] = useState(false);
-
+function ServerDataPanel() {
   return (
-    <section aria-labelledby="local-heading">
+    <section aria-labelledby="server-heading">
       <Panel className="p-5">
-        <h2 id="local-heading" className="font-semibold">
-          Decisions saved in this browser
+        <h2 id="server-heading" className="font-semibold">
+          Reviewer decisions
         </h2>
         <p className="mt-1 text-sm text-muted">
-          The API can&apos;t record reviewer decisions yet, so the demo keeps them here. Clearing them returns
-          every claim to its original status.
+          Reviewer decisions are saved to the server and attributed to the signed-in
+          reviewer. They appear in the audit history on each claim and drive the
+          claim&apos;s status everywhere in the workspace.
         </p>
-        <p className="mt-3 text-sm" aria-live="polite">
-          {cleared && decisions.length === 0
-            ? "Saved decisions cleared."
-            : `${decisions.length} ${decisions.length === 1 ? "decision" : "decisions"} saved.`}
-        </p>
-        {decisions.length > 0 &&
-          (confirming ? (
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <span className="text-sm font-semibold">Clear all {decisions.length}? This can&apos;t be undone.</span>
-              <button
-                type="button"
-                onClick={() => {
-                  decisionStore.clear();
-                  setConfirming(false);
-                  setCleared(true);
-                }}
-                className="rounded-md bg-status-denied px-3 py-1.5 text-sm font-semibold text-paper hover:bg-status-denied/90"
-              >
-                Clear decisions
-              </button>
-              <button type="button" onClick={() => setConfirming(false)} className="text-sm font-semibold text-action hover:underline">
-                Keep them
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirming(true)}
-              className="mt-3 rounded-md px-3 py-1.5 text-sm font-semibold ring-1 ring-inset ring-ink/20 hover:ring-ink/40"
-            >
-              Clear saved decisions
-            </button>
-          ))}
       </Panel>
     </section>
   );

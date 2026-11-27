@@ -1,7 +1,6 @@
 // Types for the synthetic claim-detail records that enrich the API's claim list.
-// The API (GET /api/v1/claims/demo) has no endpoints for documents, extraction,
-// policy checks, or decisions yet, so these records live in the frontend and are
-// labelled as demo data wherever they appear.
+// Policy checks come from the API (GET /api/v1/claims/{cn}/coverage-checks); the rest
+// of these records live in the frontend and are labelled as demo data where they appear.
 
 import type { ClaimStatus, ClaimSummary } from "@/lib/api";
 
@@ -40,23 +39,6 @@ export interface ExtractedField {
   confidence: number;
 }
 
-/** Exact citation into the (fictional) plan document. */
-export interface ClauseCitation {
-  documentId: string;
-  section: string;
-  page: number;
-  quote: string;
-}
-
-/** An automated policy check. Never a coverage decision. */
-export interface PolicyCheck {
-  id: string;
-  title: string;
-  result: "pass" | "fail" | "needs_review";
-  explanation: string;
-  clause: ClauseCitation;
-}
-
 export interface ClaimFlag {
   id: string;
   kind: "missing_document" | "billing_anomaly";
@@ -65,6 +47,17 @@ export interface ClaimFlag {
   source?: SourceRef;
   /** Set when a reviewer has looked at the flag and closed it. */
   resolution?: string;
+}
+
+/** A reviewer's resolution of a flag, stored in browser localStorage. */
+export interface FlagResolution {
+  id: string; // the flag id it resolves
+  claimNumber: string;
+  action: "resolved" | "request_info";
+  note: string; // required
+  reviewer: string;
+  at: string;
+  origin: "local";
 }
 
 export type ActorType = "system" | "automation" | "reviewer" | "provider" | "member";
@@ -84,7 +77,7 @@ export interface ReviewerDecision {
   rationale: string;
   reviewer: string;
   at: string;
-  /** "seed": part of the synthetic record. "local": made in this browser. */
+  /** "seed": part of the synthetic record. "local": submitted by a reviewer. */
   origin: "seed" | "local";
 }
 
@@ -102,19 +95,18 @@ export interface ClaimDetail {
   pendingAction: string;
   documents: ClaimDocument[];
   extracted: ExtractedField[];
-  checks: PolicyCheck[];
   flags: ClaimFlag[];
   timeline: TimelineEvent[];
   decisions: ReviewerDecision[];
   patient: PatientStatus;
 }
 
-/** A claim from the API joined with its synthetic detail and any local decisions. */
+/** A claim from the API joined with its synthetic detail and reviewer decisions. */
 export interface WorkspaceClaim extends ClaimSummary {
-  /** Status after applying the latest local reviewer decision, if any. */
+  /** Status after applying the latest reviewer decision, if any. */
   effectiveStatus: ClaimStatus;
   detail: ClaimDetail | null;
-  /** Seed and local decisions, newest first. */
+  /** Seed and reviewer decisions, newest first. */
   decisions: ReviewerDecision[];
   updatedAt: string | null;
   pendingAction: string;

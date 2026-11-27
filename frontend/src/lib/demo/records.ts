@@ -11,7 +11,7 @@ export const DEMO_PLAN = {
   number: "CC-DEMO-2026",
 } as const;
 
-/** Every claim carries the member's plan document, which policy checks cite. */
+/** Every claim carries the member's plan document. */
 function planDocument(receivedAt: string): ClaimDocument {
   return {
     id: "plan",
@@ -23,80 +23,6 @@ function planDocument(receivedAt: string): ClaimDocument {
   };
 }
 
-const CLAUSES = {
-  timelyFiling: {
-    documentId: "plan",
-    section: "2.5",
-    page: 6,
-    quote: "Claims must be submitted within 90 days of the date of service.",
-  },
-  officeVisits: {
-    documentId: "plan",
-    section: "3.1(a)",
-    page: 9,
-    quote:
-      "Office visits with an in-network primary care provider for the diagnosis or treatment of illness are covered.",
-  },
-  urgentCare: {
-    documentId: "plan",
-    section: "3.2",
-    page: 10,
-    quote: "Services at an in-network urgent care center are covered without a referral.",
-  },
-  physicalTherapy: {
-    documentId: "plan",
-    section: "3.4(b)",
-    page: 11,
-    quote:
-      "Outpatient physical therapy is covered for up to 20 visits per calendar year when prescribed by a treating provider.",
-  },
-  imagingNecessity: {
-    documentId: "plan",
-    section: "4.1",
-    page: 13,
-    quote:
-      "Advanced imaging of the spine is covered when symptoms persist after at least six weeks of conservative treatment.",
-  },
-  imagingPriorAuth: {
-    documentId: "plan",
-    section: "4.2(b)",
-    page: 14,
-    quote: "MRI and CT studies require prior authorization before the date of service.",
-  },
-  echoFrequency: {
-    documentId: "plan",
-    section: "4.3(c)",
-    page: 15,
-    quote:
-      "Transthoracic echocardiography is covered once per 12 months unless a change in clinical status is documented.",
-  },
-  outpatientSurgeryAuth: {
-    documentId: "plan",
-    section: "5.3(a)",
-    page: 19,
-    quote:
-      "Outpatient surgical procedures require prior authorization valid on the date of service.",
-  },
-  emergencyAdmission: {
-    documentId: "plan",
-    section: "6.1",
-    page: 22,
-    quote: "Emergency admissions do not require prior authorization.",
-  },
-  inpatientStay: {
-    documentId: "plan",
-    section: "6.3",
-    page: 23,
-    quote:
-      "Inpatient days are covered when the discharge summary documents medical necessity for each day of the stay.",
-  },
-  outOfNetwork: {
-    documentId: "plan",
-    section: "9.2(a)",
-    page: 31,
-    quote: "Services from out-of-network providers are not covered, except for emergency care.",
-  },
-} as const;
 
 export const DEMO_RECORDS: Record<string, ClaimDetail> = {
   "DEMO-0001": {
@@ -128,22 +54,6 @@ export const DEMO_RECORDS: Record<string, ClaimDetail> = {
       { label: "Diagnosis code", value: "J06.9", source: { documentId: "note", page: 1, locator: "assessment" }, confidence: 0.94 },
       { label: "Billed amount", value: "$145.00", source: { documentId: "bill", page: 1, locator: "total" }, confidence: 0.99 },
       { label: "Rendering provider", value: "Example Family Clinic", source: { documentId: "bill", page: 1, locator: "header" }, confidence: 0.97 },
-    ],
-    checks: [
-      {
-        id: "c1",
-        title: "Office visit is a covered benefit",
-        result: "pass",
-        explanation: "In-network primary care visit for an acute illness.",
-        clause: CLAUSES.officeVisits,
-      },
-      {
-        id: "c2",
-        title: "Submitted on time",
-        result: "pass",
-        explanation: "Submitted 67 days after the date of service.",
-        clause: CLAUSES.timelyFiling,
-      },
     ],
     flags: [],
     timeline: [
@@ -178,29 +88,6 @@ export const DEMO_RECORDS: Record<string, ClaimDetail> = {
       { label: "Conservative treatment before imaging", value: "3 weeks of physical therapy", source: { documentId: "referral", page: 1, locator: "history" }, confidence: 0.72 },
       { label: "Prior authorization number", value: "Not found", source: { documentId: "bill", page: 1, locator: "authorization box" }, confidence: 0.88 },
       { label: "Billed amount", value: "$1,280.00", source: { documentId: "bill", page: 1, locator: "total" }, confidence: 0.99 },
-    ],
-    checks: [
-      {
-        id: "c1",
-        title: "Prior authorization for MRI",
-        result: "needs_review",
-        explanation: "No authorization number was found on the bill or referral.",
-        clause: CLAUSES.imagingPriorAuth,
-      },
-      {
-        id: "c2",
-        title: "Six weeks of conservative treatment",
-        result: "needs_review",
-        explanation: "The referral mentions 3 weeks of physical therapy. Extraction confidence is medium.",
-        clause: CLAUSES.imagingNecessity,
-      },
-      {
-        id: "c3",
-        title: "Submitted on time",
-        result: "pass",
-        explanation: "Submitted 51 days after the date of service.",
-        clause: CLAUSES.timelyFiling,
-      },
     ],
     flags: [
       {
@@ -248,22 +135,6 @@ export const DEMO_RECORDS: Record<string, ClaimDetail> = {
       { label: "Diagnosis code", value: "S83.511A", source: { documentId: "rx", page: 1, locator: "diagnosis" }, confidence: 0.91 },
       { label: "Visits prescribed", value: "12", source: { documentId: "rx", page: 1, locator: "plan" }, confidence: 0.86 },
       { label: "Visits used this year", value: "Unknown", source: { documentId: "bill", page: 1, locator: "visit count" }, confidence: 0.4 },
-    ],
-    checks: [
-      {
-        id: "c1",
-        title: "Within the yearly visit limit",
-        result: "needs_review",
-        explanation: "The bill doesn't show how many visits were used in 2026.",
-        clause: CLAUSES.physicalTherapy,
-      },
-      {
-        id: "c2",
-        title: "Submitted on time",
-        result: "pass",
-        explanation: "Submitted 38 days after the date of service.",
-        clause: CLAUSES.timelyFiling,
-      },
     ],
     flags: [
       {
@@ -318,29 +189,6 @@ export const DEMO_RECORDS: Record<string, ClaimDetail> = {
       { label: "Venipuncture lines", value: "2 on Aug 30", source: { documentId: "bill", page: 3, locator: "lines 22–23" }, confidence: 0.9 },
       { label: "Billed amount", value: "$18,420.00", source: { documentId: "bill", page: 4, locator: "total" }, confidence: 0.99 },
     ],
-    checks: [
-      {
-        id: "c1",
-        title: "Emergency admission without prior authorization",
-        result: "pass",
-        explanation: "The discharge summary records an emergency admission through the ER.",
-        clause: CLAUSES.emergencyAdmission,
-      },
-      {
-        id: "c2",
-        title: "Each inpatient day documented",
-        result: "pass",
-        explanation: "Two inpatient days, each with a progress entry in the discharge summary.",
-        clause: CLAUSES.inpatientStay,
-      },
-      {
-        id: "c3",
-        title: "Submitted on time",
-        result: "pass",
-        explanation: "Submitted 16 days after the date of service.",
-        clause: CLAUSES.timelyFiling,
-      },
-    ],
     flags: [
       {
         id: "f1",
@@ -392,22 +240,6 @@ export const DEMO_RECORDS: Record<string, ClaimDetail> = {
       { label: "Diagnosis code", value: "L57.0", source: { documentId: "note", page: 1, locator: "assessment" }, confidence: 0.95 },
       { label: "Place of service", value: "Office, scheduled visit", source: { documentId: "note", page: 1, locator: "visit type" }, confidence: 0.92 },
     ],
-    checks: [
-      {
-        id: "c1",
-        title: "Provider is in network",
-        result: "fail",
-        explanation: "Demo Dermatology Group was not in the plan network on Sep 5, 2026, and the visit was not an emergency.",
-        clause: CLAUSES.outOfNetwork,
-      },
-      {
-        id: "c2",
-        title: "Submitted on time",
-        result: "pass",
-        explanation: "Submitted 7 days after the date of service.",
-        clause: CLAUSES.timelyFiling,
-      },
-    ],
     flags: [],
     timeline: [
       { at: "2026-09-12T09:30:00Z", actor: { type: "provider", name: "Demo Dermatology Group" }, text: "Submitted the claim with 2 documents." },
@@ -451,22 +283,6 @@ export const DEMO_RECORDS: Record<string, ClaimDetail> = {
       { label: "Previous echocardiogram", value: "Jul 2, 2026 (claims history)", source: { documentId: "note", page: 1, locator: "history" }, confidence: 0.81 },
       { label: "Change in clinical status", value: "New irregular heartbeat noted", source: { documentId: "note", page: 2, locator: "findings" }, confidence: 0.68 },
     ],
-    checks: [
-      {
-        id: "c1",
-        title: "Echocardiogram frequency",
-        result: "needs_review",
-        explanation: "A previous echocardiogram was 3 months earlier. A documented change in status may allow it; extraction confidence is low.",
-        clause: CLAUSES.echoFrequency,
-      },
-      {
-        id: "c2",
-        title: "Submitted on time",
-        result: "pass",
-        explanation: "Submitted 22 days after the date of service.",
-        clause: CLAUSES.timelyFiling,
-      },
-    ],
     flags: [
       {
         id: "f1",
@@ -505,22 +321,6 @@ export const DEMO_RECORDS: Record<string, ClaimDetail> = {
       { label: "Procedure code", value: "12002", source: { documentId: "bill", page: 1, locator: "line 2" }, confidence: 0.95 },
       { label: "Diagnosis code", value: "S61.411A", source: { documentId: "bill", page: 1, locator: "diagnosis box" }, confidence: 0.9 },
       { label: "Billed amount", value: "$389.00", source: { documentId: "bill", page: 1, locator: "total" }, confidence: 0.99 },
-    ],
-    checks: [
-      {
-        id: "c1",
-        title: "Urgent care is a covered benefit",
-        result: "pass",
-        explanation: "In-network urgent care center; no referral needed.",
-        clause: CLAUSES.urgentCare,
-      },
-      {
-        id: "c2",
-        title: "Submitted on time",
-        result: "pass",
-        explanation: "Submitted 29 days after the date of service.",
-        clause: CLAUSES.timelyFiling,
-      },
     ],
     flags: [
       {
@@ -562,22 +362,6 @@ export const DEMO_RECORDS: Record<string, ClaimDetail> = {
       { label: "Diagnosis code", value: "M23.221", source: { documentId: "op", page: 1, locator: "pre-operative diagnosis" }, confidence: 0.93 },
       { label: "Prior authorization", value: "PA-DEMO-4471, valid Sep 1 to Sep 30, 2026", source: { documentId: "bill", page: 1, locator: "authorization box" }, confidence: 0.94 },
       { label: "Implant supply charge", value: "$1,150.00", source: { documentId: "bill", page: 2, locator: "line 9" }, confidence: 0.89 },
-    ],
-    checks: [
-      {
-        id: "c1",
-        title: "Prior authorization valid on the surgery date",
-        result: "fail",
-        explanation: "Authorization PA-DEMO-4471 ended on Sep 30, 2026. Surgery was on Oct 19, 2026.",
-        clause: CLAUSES.outpatientSurgeryAuth,
-      },
-      {
-        id: "c2",
-        title: "Submitted on time",
-        result: "pass",
-        explanation: "Submitted 16 days after the date of service.",
-        clause: CLAUSES.timelyFiling,
-      },
     ],
     flags: [
       {

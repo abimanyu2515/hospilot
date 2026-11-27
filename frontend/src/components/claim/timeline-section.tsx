@@ -15,19 +15,19 @@ const DOT: Record<ActorType, string> = {
 
 export function TimelineSection({
   events,
-  localDecisions,
+  reviewerDecisions,
 }: {
   events: TimelineEvent[];
-  /** Decisions made in this browser, shown alongside the record's history. */
-  localDecisions: ReviewerDecision[];
+  /** Reviewer decisions saved by the API, shown alongside the seeded history. */
+  reviewerDecisions: ReviewerDecision[];
 }) {
-  const all: (TimelineEvent & { local?: boolean })[] = [
+  const all: (TimelineEvent & { reviewerAction?: boolean })[] = [
     ...events,
-    ...localDecisions.map((d) => ({
+    ...reviewerDecisions.map((d) => ({
       at: d.at,
       actor: { type: "reviewer" as const, name: d.reviewer },
       text: `${DECISION[d.action].past} the claim.`,
-      local: true,
+      reviewerAction: true,
     })),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
@@ -48,7 +48,7 @@ export function TimelineSection({
               <p>{e.text}</p>
               <p className="text-xs text-muted">
                 <time dateTime={e.at}>{formatDateTime(e.at)}</time>
-                {e.local && " (saved in this browser)"}
+                {e.reviewerAction && " (saved to the server)"}
               </p>
             </div>
           </li>

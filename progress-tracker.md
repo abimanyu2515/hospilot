@@ -6,7 +6,7 @@ This file tracks feature-by-feature progress of the ClearClaim workspace UI buil
 
 - Use synthetic demo data only.
 - Reuse the existing API (`GET /api/v1/claims/demo`, Clerk-protected) and do not invent backend behaviour.
-- Reviewer decisions are stored in the browser only, because there is no decision API yet.
+- Reviewer decisions are saved through the authenticated API and always require a human reviewer.
 - Uploads go to the upload API (F12): files in a private Supabase Storage bucket, metadata in `claim_documents`. Only synthetic or sample documents may be uploaded.
 - Automated findings are never presented as coverage decisions.
 - Evidence, automated findings and reviewer decisions are visually distinct.
@@ -26,8 +26,12 @@ This file tracks feature-by-feature progress of the ClearClaim workspace UI buil
 | F9 | Activity page | Done (browser check pending in F11) | 2026-11-27 |
 | F10 | Profile and Settings pages | Done (browser check pending in F11) | 2026-11-27 |
 | F11 | Quality pass: empty / loading / error states, keyboard access, responsive checks, lint, typecheck, build, tests | Planned | 2026-11-27 |
-| F12 | Claim packet upload: real uploads with per-file type, progress, retry; files listed on the claim | Done (not run end to end: Supabase Storage keys not set, migration 0002 not applied) | 2026-11-27 |
-| F13 | Document extraction: text from uploaded PDFs, fields per document type with page, snippet and confidence, reviewer corrections | Done (not run end to end: no LLM provider configured, migration 0003 not applied, not viewed in a browser) | 2026-11-28 |
+| F12 | Claim packet upload: real uploads with per-file type, progress, retry; files listed on the claim | Done (storage connection verified; full upload flow browser check pending) | 2026-11-28 |
+| F13 | Document extraction: text from uploaded PDFs, fields per document type with page, snippet and confidence, reviewer corrections | Done (migration verified; extraction browser flow pending) | 2026-11-28 |
+| F14 | Policy coverage checks: sample policy rules (coverage period, waiting periods, exclusions, network, sub-limits) checked against extracted and as-filed evidence, with clause, evidence, uncertainty and reviewer routing | Done (migration verified; browser check pending) | 2026-11-28 |
+| F15 | Missing documents and billing anomalies: claim-type checklists, missing-document detection, billing anomaly detection (duplicate charges, conflicting dates/amounts), flag resolution UI (mark resolved / request info with required note), audit trail for flag resolutions, all frontend-only with browser localStorage storage | Done (browser check pending) | 2026-11-28 |
+| F16 | Claim transactions: synthetic server-side ledger, filtered API, attributable entry creation, claim totals, status-aware amounts, and claim-detail history | Done (automated checks pass; browser check pending) | 2026-11-28 |
+| F17 | AI Copilot Chat: claim specific answers grounded in cited evidence, private reviewer history, and suggested next steps | Done (live synthetic chat citation and migration verified; browser check pending) | 2026-11-28 |
 
 ## Feature log
 
@@ -72,7 +76,7 @@ Changes
 - Added 5 synthetic claims to the existing `GET /api/v1/claims/demo` (8 total, covering all 5 statuses: DEMO-0004 approved, DEMO-0005 denied, DEMO-0006 in review, DEMO-0007 received, DEMO-0008 needs info).
 - Added frontend synthetic claim-detail records keyed by claim number: documents, extracted fields with source references and confidence, policy checks citing fictional "ClearClaim Demo Health Plan" policy CC-DEMO-2026 clauses, flags, timeline, seeded reviewer decisions, and plain-language patient status.
 - Added a shared ClaimsProvider that fetches claims once with the Clerk token and joins them with the detail records.
-- Added a browser-only decision store (localStorage), because the API has no decision endpoint.
+- Reviewer decisions initially used browser localStorage; they now use the authenticated API and are saved on the server (see F6).
 - The UI labels the API status "denied" as "Rejected" to match the Reject action.
 
 Files
@@ -103,7 +107,7 @@ Changes
 - Claim overview with a proportional status bar plus a legend giving counts per status (each links to /claims?status=...), the number of open claims and the total billed on open claims.
 - "Recently updated" list (5 most recent: claim number, status, provider, last update, next action, linking to claim details).
 - "Open flags": unresolved missing-document and billing-anomaly flags on open claims, linking to the claim's flags section.
-- Counts use the effective status, so local reviewer decisions are included.
+- Counts use the effective status, including server-saved reviewer decisions.
 - Empty state when there are no claims.
 
 Files
@@ -152,7 +156,7 @@ Changes
 - Extracted information, marked "From documents": each value shows a source link (document, page, position) that jumps to the document, plus a confidence band (High >= 90%, Medium >= 75%, Low with "Check against the source") as text, percentage and meter.
 - Policy checks, marked "Automated check": result (Check passed / Check failed / Needs a reviewer), explanation, and the exact quoted clause with section and page link into the plan document, plus the line "they don't decide coverage".
 - Flags, marked "Automated check" and grouped into missing documents and billing anomalies, with source links and reviewer resolution notes.
-- Timeline merging record events and local decisions, with actor type labels.
+- Timeline merging record events and server-saved reviewer decisions, with actor type labels.
 - Not-found and no-record empty states.
 - Removed the old claim-sheet.tsx (replaced by claim/claim-form.tsx).
 
@@ -189,7 +193,7 @@ Changes
 - Action names stay consistent from button to audit entry (Approve > Approved, Request information > Requested information, Reject > Rejected).
 - Approve / Request information / Reject set the effective status to approved / needs info / rejected everywhere (dashboard, list).
 - Claims already approved or rejected show that no decision is open.
-- Audit history lists seeded and local decisions, newest first, with reviewer (Clerk user's name), time and rationale.
+- Audit history lists seeded and server-saved decisions, newest first, with reviewer, time and rationale.
 
 Files
 - frontend/src/components/claim/reviewer-actions.tsx
@@ -201,7 +205,7 @@ Verification
 - Not yet viewed in a browser.
 
 Notes / limitations
-- Decisions are stored in this browser's localStorage only, and the UI says so, because the API has no decision endpoint.
+- Decisions are recorded on the server (`POST /api/v1/decisions`) and attributed to the signed-in Clerk reviewer; they appear in each claim's audit history and drive its effective status everywhere in the workspace.
 
 ### F7 Patient-friendly status
 
@@ -209,7 +213,7 @@ Status: Done (browser check pending in F11)
 
 Changes
 - "Status in plain language" card ("What the member sees about this claim") covering what's covered, what's missing (or "Nothing. We have what we need."), who acts next with the next step, and why it may take longer.
-- A local decision updates it in plain language (approved: payment being processed; rejected: you can appeal within 180 days; information requested: who was asked and when).
+- A server-saved reviewer decision updates it in plain language (approved: payment being processed; rejected: you can appeal within 180 days; information requested: who was asked and when).
 - It never mentions automated checks.
 
 Files
@@ -250,10 +254,10 @@ Notes / limitations
 Status: Done (browser check pending in F11)
 
 Changes
-- /activity page with a feed merging every claim's timeline and decisions made in this browser, newest first, grouped by day.
+- /activity page with a feed merging every claim's timeline and server-saved decisions, newest first, grouped by day.
 - Filter toggles (aria-pressed): All activity / Submissions / Automated checks / Reviewer actions.
 - Each entry shows time, actor, what happened, a kind label (Submission / Automated check / Reviewer decision) and a link to the claim.
-- Local decisions show their rationale and "Saved in this browser".
+- Reviewer decisions show their rationale and are saved to the server.
 - Empty state per filter.
 
 Files
@@ -275,7 +279,7 @@ Changes
 - /profile renders Clerk's UserProfile (path routing, inside Suspense).
 - /settings has three panels:
   - Connection: live checks of the existing public endpoints `GET /health` and `/health/ready`, showing API reachability and environment, database, pgvector, migrations, and whether an AI provider is configured (when it isn't: "Not configured (automated checks shown are demo data)"), with a "Check again" button.
-  - Decisions saved in this browser: a count plus "Clear saved decisions" with an inline confirmation.
+  - Reviewer decisions: a note that decisions are saved to the server and attributed to the signed-in reviewer.
   - Account: a link to Profile.
 
 Files
@@ -308,7 +312,7 @@ Notes / limitations
 
 ### F12 Claim packet upload
 
-Status: Done (not run end to end: Supabase Storage keys not set, migration 0002 not applied)
+Status: Done (storage connection verified; full upload flow browser check pending)
 
 Changes
 - Backend: `POST/GET /api/v1/claims/{claim_number}/documents` and `DELETE .../{id}`, behind Clerk auth. There is one file per request.
@@ -338,17 +342,16 @@ Files
 
 Verification
 - Backend: pytest 53 passed (21 new); ruff check and ruff format are clean.
-- Migration 0002 renders as offline SQL (`alembic upgrade 0001:0002 --sql`). It has not been applied.
+- Migration 0002 is applied in the configured database. The live Storage client completed a synthetic PDF upload, read, and delete check.
 - Frontend: lint, typecheck and `next build` pass.
-- Not yet run against real Supabase Storage or viewed in a browser.
+- Browser verification of the full upload flow remains pending.
 
 Notes / limitations
-- `backend/.env.example` was not updated, because the session couldn't access it. Add the three new variables there.
 - Uploaded files can't be previewed or downloaded yet. Contents are not extracted.
 
 ### F13 Document extraction
 
-Status: Done (not run end to end: no LLM provider configured, migration 0003 not applied, not viewed in a browser)
+Status: Done (migration verified; extraction browser flow pending)
 
 Spec: docs/specs/0002-document-extraction.md
 
@@ -395,16 +398,161 @@ Files
 
 Verification
 - Backend: pytest 132 passed (79 new). ruff check and ruff format are clean.
-- Migration 0003 renders as offline SQL (`alembic upgrade 0002:0003 --sql`). It has not been applied.
+- Migration 0003 is applied in the configured database. `alembic check` reports no model drift.
 - The pipeline was run in-process over every demo document with a stand-in model:
   - the clean documents come out extracted at 0.95
   - the ambiguous bill flags the service date as uncertain (two values) and the total as not found
   - the PNG is unreadable
 - Frontend: lint, typecheck and `next build` pass.
-- Not run against a real LLM provider or Supabase, and not viewed in a browser.
+- The full upload and extraction flow has not been run in a browser.
 
 Notes / limitations
-- `backend/.env.example` still lacks the `SUPABASE_*` and `LLM_MAX_INPUT_CHARS` entries, because a permission rule blocks access to it.
 - Extraction sends document text to the configured provider. Upload synthetic documents only.
 - There is no OCR or vision, so images and scans can't be read.
 - Background tasks run in the API process. A run cut off by a restart shows as failed ("interrupted") after 10 minutes and can be run again.
+
+### F14 Policy coverage checks
+
+Status: Done (migration verified; browser check pending)
+
+Spec: docs/specs/0003-policy-coverage-checks.md
+
+Changes
+- Sample policy CC-DEMO-2026 is now structured config in `backend/app/coverage/policies/cc-demo-2026.json`, validated by pydantic. It holds:
+  - the plan year
+  - 8 clauses with exact quotes
+  - synthetic enrollments (coverage start per member)
+  - a synthetic provider directory
+  - 8 rules: the coverage period, a general 30-day waiting period (waived for injury codes), a 12-month waiting period for knee arthroscopy, cosmetic and skin-lesion exclusions (the second applies only "for cosmetic reasons"), network status, and imaging and physical therapy sub-limits
+- Evidence comes from three sources: extracted fields (a reviewer's correction wins), the claim as filed, and the plan's records. Each fact is confirmed, only on the claim form, uncertain, in conflict, or missing. A conflict or a gap is never resolved by picking a value.
+- Checks are deterministic and use no LLM. They are worked out on every request, with these outcomes:
+  - No issue found
+  - Possible issue
+  - Information missing
+  - Sources disagree
+  - Doesn't apply
+
+  Each check carries an explanation with the numbers, the clause, the evidence with source links, and uncertainty lines. Possible issues, missing information, conflicts, and consistent results with uncertainty all go to a reviewer.
+- New routes: `GET /claims/{cn}/coverage-checks`, and `PUT`/`DELETE /claims/{cn}/coverage-checks/{rule_id}/review`. A review needs a note. It never changes the outcome. It goes stale when the evidence fingerprint changes. CORS now allows PUT.
+- Migration 0004 creates `coverage_check_reviews`, with RLS on and `anon`/`authenticated` revoked.
+- Frontend: the "Policy checks" section now comes from the API and shows for every claim.
+  - Routed checks are listed first, with a "Needs a reviewer" badge.
+  - Each check shows the quoted clause, "What's uncertain", and an "Evidence used" list. Document evidence is marked "From documents", links to its extraction block, and shows its confidence. Each fact shows its status.
+  - "Mark as reviewed" takes a required note. The review shows as `KindLabel kind="decision"`, with Undo and a stale warning.
+  - Checks that don't apply are collapsed at the end.
+  - The checks reload when an extraction finishes or a field is reviewed.
+- Removed the seeded checks: `checks`/`CLAUSES` in records.ts, `PolicyCheck`/`ClauseCitation` in types.ts, and `CHECK_RESULT` in labels.ts.
+
+Files
+- backend/app/coverage/ (new: policy, evidence, rules, policies/cc-demo-2026.json)
+- backend/app/routers/coverage.py (new), main.py, models.py, schemas.py
+- backend/alembic/versions/0004_coverage_check_reviews.py (new)
+- backend/pyproject.toml (the policy JSON added as package data)
+- backend/tests/test_coverage_policy.py, test_coverage_evidence.py, test_coverage_rules.py and test_coverage_api.py (all new)
+- frontend/src/lib/api.ts, use-coverage-checks.ts (new)
+- frontend/src/components/claim/policy-checks.tsx (rewritten), claim-detail-view.tsx
+- frontend/src/lib/demo/records.ts, types.ts, labels.ts
+- README.md, backend/AGENTS.md, docs/specs/0003-policy-coverage-checks.md (new)
+
+Verification
+- Backend: pytest 204 passed (72 new). ruff check and ruff format are clean.
+- Migration 0004 is applied in the configured database. `alembic current` reports 0007 (head), and `alembic check` reports no model drift.
+- In-process run over all 8 demo claims:
+  - DEMO-0002: over the imaging sub-limit
+  - DEMO-0005: information missing on the conditional skin-lesion exclusion
+  - DEMO-0006: inside the general waiting period
+  - DEMO-0007: out of network, with the emergency exception named
+  - DEMO-0008: inside the knee arthroscopy waiting period
+  - The rest show no issue.
+- With the ambiguous DEMO-0002 bill uploaded (fake LLM), the service date is uncertain and the total shows as only on the claim form. Both checks are routed.
+- Frontend: lint, typecheck and `next build` pass.
+- Browser verification remains pending.
+
+Notes / limitations
+- With no uploads, every fact is only on the claim form, so every applicable check asks for a reviewer. That is intended: nothing is confirmed by a document.
+- An ambiguous document field (two values in one document) shows as uncertain with both values named, not as "Sources disagree", because extraction stores one value plus a reason.
+- The sub-limit per visit assumes one visit per claim, and the check says so.
+- The seeded timeline entries ("Policy checks: Ran 2 checks...") are synthetic history and weren't changed. They can disagree with the live checks.
+
+### F15 Missing documents and billing anomalies
+
+Status: Done (browser check pending)
+
+Changes
+- Added `frontend/src/lib/demo/claim-types.ts`: maps procedure codes to claim types (office visit, imaging, physical therapy, surgery, urgent care, dermatology, cardiology).
+- Added `frontend/src/lib/demo/checklists.ts`: one checklist per claim type listing required document kinds and what each confirms.
+- Added `frontend/src/lib/demo/flag-computation.ts`: deterministic flag computation for missing documents (checklist comparison) and billing anomalies (duplicate charges, conflicting dates, conflicting amounts). No LLM.
+- Added `frontend/src/lib/demo/flag-resolution-store.ts`: browser localStorage store for `FlagResolution` objects (resolved / request_info with required note, reviewer, timestamp).
+- Added `FlagResolution` interface to `frontend/src/lib/demo/types.ts`.
+- Rewrote `frontend/src/components/claim/flags-section.tsx`: flags grouped under "Missing documents" and "Billing anomalies", each flag labelled `KindLabel kind="automated"`, evidence links labelled `KindLabel kind="evidence"`, "Mark resolved" / "Request more information" actions with a required note (minimum 20 characters), resolutions shown with `KindLabel kind="decision"`.
+- Updated `frontend/src/components/claim/reviewer-actions.tsx`: `AuditHistory` now also renders flag resolutions alongside reviewer decisions, all labelled `KindLabel kind="decision"`.
+- Updated `frontend/src/components/claim/claim-detail-view.tsx`: computes flags from documents + extraction + claim as filed, merges with seeded flags (dedupe by id), passes claim number and flag resolutions to child components.
+- Flags never use decision wording ("approved", "denied", "covered", "fraud"). Resolving a flag does not change the claim's status or auto-deny it.
+
+Files
+- frontend/src/lib/demo/claim-types.ts (new)
+- frontend/src/lib/demo/checklists.ts (new)
+- frontend/src/lib/demo/flag-computation.ts (new)
+- frontend/src/lib/demo/flag-resolution-store.ts (new)
+- frontend/src/lib/demo/types.ts (FlagResolution added)
+- frontend/src/components/claim/flags-section.tsx (rewritten)
+- frontend/src/components/claim/reviewer-actions.tsx (AuditHistory extended)
+- frontend/src/components/claim/claim-detail-view.tsx (flag computation wired in)
+- progress-tracker.md
+
+Verification
+- Lint passes.
+- Typecheck passes.
+- Production build (next build) passes.
+- Not yet viewed in a browser.
+
+Notes / limitations
+- Flag computation runs client-side on seeded demo records plus live extraction data.
+- Duplicate charge detection works when extracted fields include per-line procedure code, date, and amount values; seeded flags cover cases where line-item structure isn't available.
+- Flag resolutions remain in this browser's localStorage. Claim decisions use the authenticated server API.
+- The seeded timeline entries in records.ts are synthetic history and aren't updated by the new flag computation.
+
+### F16 Claim transactions
+
+Status: Done (automated checks pass; browser check pending)
+
+Changes
+- Added a Clerk-protected transaction ledger with paginated, type/status/date/claim filters, claim-specific history, and synthetic append-only entry creation.
+- Claim-specific history is paginated and returns status-aware totals across the complete ledger; source references are required for new entries.
+- Added claim-detail totals that keep recorded, estimated, and pending amounts separate; missing totals are shown as unavailable rather than zero.
+- Added the claim-detail entry form and filters. Recording an entry does not initiate a payment or contact a financial account.
+
+Verification
+- Backend transaction tests, Ruff, frontend lint, typecheck, and production build.
+
+Notes / limitations
+- Claim summary totals are shown in the claim currency. Transaction creation rejects a different currency.
+- Outstanding is calculated only when recorded approved and insurer-payment amounts are both available; patient responsibility is not treated as a payment.
+- No transaction seed rows are installed; reviewers can add synthetic entries from the claim detail.
+- A dedicated global transactions page and browser verification remain follow-ups.
+
+### F17 AI Copilot Chat
+
+Status: Done (live synthetic chat citation and migration verified; browser check pending)
+
+Changes
+- Added a Clerk protected chat API with claim evidence assembled on the backend, validated source IDs, an unsupported answer fallback, private paginated history, and history deletion.
+- Saved each complete question and answer pair to one reviewer owned claim conversation. Chat cannot change a claim or send a message.
+- Added one dedicated `/copilot` route with a claim selector, private chat history, clearly labeled suggestions, and links back to cited claim evidence. Claim detail pages link to the copilot with that claim selected.
+- Added a two minute synthetic claim walkthrough and expandable source text for citations, including policy wording and document snippets.
+- Reused the configured LLM provider. Chat sends bounded claim evidence and recent conversation turns, not uploaded document text.
+
+Files
+- backend/app/chat/
+- backend/app/routers/chat.py
+- backend/alembic/versions/0007_ai_copilot_chat.py
+- frontend/src/components/claim/chat-panel.tsx
+- frontend/src/lib/api.ts
+
+Verification
+- Backend tests, Ruff, frontend lint, typecheck, and production build pass. A live synthetic chat question returned a validated citation. Migration 0007 is applied and `alembic check` reports no model drift.
+- Browser verification remains pending.
+
+Notes / limitations
+- Configure the existing LLM settings to enable chat. Only synthetic demo data should be sent to the configured provider.
+- Suggestions are not coverage decisions. Reviewers verify citations and take any next action themselves.

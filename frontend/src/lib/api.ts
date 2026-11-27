@@ -298,3 +298,459 @@ export async function reviewExtractedField(
   );
   return (await response.json()) as ExtractedFieldOut;
 }
+
+// --- Coverage checks ---------------------------------------------------------------
+
+/** What a check found. None of these is a coverage decision. */
+export type CheckOutcome =
+  | "consistent"
+  | "potential_issue"
+  | "needs_information"
+  | "conflict"
+  | "not_applicable";
+export type CheckRouting = "needs_review" | "reviewed" | "none";
+export type RuleType = "coverage_period" | "waiting_period" | "exclusion" | "network" | "sub_limit";
+export type EvidenceSource = "document" | "claim_form" | "plan_record";
+export type EvidenceStatus = "confirmed" | "unconfirmed" | "uncertain" | "conflict" | "missing";
+
+export interface EvidenceCandidate {
+  source: EvidenceSource;
+  /** Normalized: ISO dates, amounts with cents, codes in capitals. */
+  value: string;
+  uncertain: boolean;
+  reason: string | null;
+  document_id: string | null;
+  filename: string | null;
+  document_kind: UploadKind | null;
+  page: number | null;
+  snippet: string | null;
+  confidence: number | null;
+  field_id: string | null;
+  field_state: FieldState | null;
+  review: FieldReview | null;
+}
+
+export interface EvidenceFact {
+  key: string;
+  label: string;
+  status: EvidenceStatus;
+  values: string[];
+  note: string | null;
+  candidates: EvidenceCandidate[];
+}
+
+export interface PolicyClause {
+  id: string;
+  section: string;
+  title: string;
+  page: number;
+  /** Exact policy wording the check relies on. */
+  quote: string;
+}
+
+export interface CheckReview {
+  note: string;
+  reviewed_by: string;
+  reviewed_at: string;
+  /** The evidence changed after this review. */
+  stale: boolean;
+}
+
+export interface CoverageCheck {
+  rule_id: string;
+  type: RuleType;
+  title: string;
+  outcome: CheckOutcome;
+  explanation: string;
+  clause: PolicyClause;
+  evidence: EvidenceFact[];
+  uncertainty: string[];
+  /** Ambiguous or potentially adverse: a person must look. */
+  needs_review: boolean;
+  routing: CheckRouting;
+  review: CheckReview | null;
+}
+
+export interface CoverageChecksResponse {
+  claim_number: string;
+  policy: { name: string; number: string };
+  checks: CoverageCheck[];
+  total: number;
+  needs_review: number;
+  pending_documents: number;
+  notes: string[];
+  notice: string;
+}
+
+function checksUrl(claimNumber: string, ruleId?: string) {
+  const base = `${claimUrl(claimNumber)}/coverage-checks`;
+  return ruleId ? `${base}/${encodeURIComponent(ruleId)}/review` : base;
+}
+
+export async function listCoverageChecks(
+  token: string,
+  claimNumber: string,
+  signal?: AbortSignal,
+): Promise<CoverageChecksResponse> {
+  const response = await authedFetch(checksUrl(claimNumber), token, { signal });
+  return (await response.json()) as CoverageChecksResponse;
+}
+
+/** Marks a check as reviewed. The check's outcome never changes. */
+export async function reviewCoverageCheck(
+  token: string,
+  claimNumber: string,
+  ruleId: string,
+  note: string,
+): Promise<CoverageCheck> {
+  const response = await authedFetch(checksUrl(claimNumber, ruleId), token, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ note }),
+  });
+  return (await response.json()) as CoverageCheck;
+}
+
+export async function clearCoverageCheckReview(
+  token: string,
+  claimNumber: string,
+  ruleId: string,
+): Promise<void> {
+  await authedFetch(checksUrl(claimNumber, ruleId), token, { method: "DELETE" });
+}
+
+// --- Reviewer decisions ------------------------------------------------------
+
+/** A decision: approve, request information, or reject. Mirrors DecisionAction in backend/app/schemas.py. */
+export type DecisionAction = "approve" | "request_info" | "reject";
+
+export interface DecisionCreate {
+  claim_number: string;
+  action: DecisionAction;
+  rationale: string;
+}
+
+export interface DecisionOut {
+  id: string;
+  claim_number: string;
+  action: DecisionAction;
+  rationale: string;
+  /** Clerk user id of the reviewer who made the decision. */
+  reviewer: string;
+  at: string; // ISO datetime
+  origin: "seed" | "local";
+}
+
+function decisionsUrl() {
+  return `${API_BASE_URL}/api/v1/decisions`;
+}
+
+export async function listReviewerDecisions(
+  token: string,
+  claimNumber?: string,
+  signal?: AbortSignal,
+): Promise<DecisionOut[]> {
+  const url = new URL(decisionsUrl());
+  if (claimNumber) url.searchParams.set("claim_number", claimNumber);
+  const response = await authedFetch(url.toString(), token, { signal });
+  return (await response.json()) as DecisionOut[];
+}
+
+/** Records a reviewer decision on the server. The API attributes it to the signed-in Clerk user. */
+export async function createReviewerDecision(
+  token: string,
+  claimNumber: string,
+  body: { action: DecisionAction; rationale: string },
+): Promise<DecisionOut> {
+  const response = await authedFetch(decisionsUrl(), token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ claim_number: claimNumber, ...body }),
+  });
+  return (await response.json()) as DecisionOut;
+}
+
+// --- Claim transactions ------------------------------------------------------
+
+/** A money movement on a claim: billed charge, insurer payment, patient
+ *  responsibility, or adjustment. Mirrors TransactionType in backend/app/schemas.py. */
+export type TransactionType = "billed" | "insurer_payment" | "patient_responsibility" | "adjustment";
+export type TransactionStatus = "recorded" | "estimated" | "pending";
+
+export interface TransactionOut {
+  id: string;
+  claim_number: string;
+  transaction_type: TransactionType;
+  amount: string; // decimal serialized as string to keep exact cents
+  currency: string;
+  status: TransactionStatus;
+  reference: string;
+  occurred_at: string; // ISO datetime
+  /** Clerk user id of the reviewer who posted it. */
+  posted_by: string | null;
+  created_at: string; // ISO datetime
+}
+
+export interface TransactionSummary {
+  billed: TransactionSummaryAmounts;
+  approved: TransactionSummaryAmounts;
+  paid: TransactionSummaryAmounts;
+  outstanding: TransactionSummaryAmounts;
+}
+
+export interface TransactionSummaryAmounts {
+  recorded: string | null;
+  estimated: string | null;
+  pending: string | null;
+}
+
+export interface TransactionListResponse {
+  transactions: TransactionOut[];
+  total: number;
+}
+
+export interface ClaimTransactionListResponse extends TransactionListResponse {
+  summary: TransactionSummary;
+}
+
+export interface TransactionCreate {
+  claim_number: string;
+  transaction_type: TransactionType;
+  amount: string;
+  currency: string;
+  status?: TransactionStatus;
+  reference: string;
+  occurred_at: string;
+}
+
+function transactionsUrl() {
+  return `${API_BASE_URL}/api/v1/transactions`;
+}
+
+function claimTransactionsUrl(claimNumber: string) {
+  return `${API_BASE_URL}/api/v1/claims/${encodeURIComponent(claimNumber)}/transactions`;
+}
+
+export async function listTransactions(
+  token: string,
+  {
+    claimNumber,
+    transactionType,
+    status,
+    fromDate,
+    toDate,
+    limit = 50,
+    offset = 0,
+    signal,
+  }: {
+    claimNumber?: string;
+    transactionType?: TransactionType;
+    status?: TransactionStatus;
+    fromDate?: string;
+    toDate?: string;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<TransactionListResponse> {
+  const url = new URL(transactionsUrl());
+  if (claimNumber) url.searchParams.set("claim_number", claimNumber);
+  if (transactionType) url.searchParams.set("type", transactionType);
+  if (status) url.searchParams.set("status", status);
+  if (fromDate) url.searchParams.set("from_date", fromDate);
+  if (toDate) url.searchParams.set("to_date", toDate);
+  url.searchParams.set("limit", String(limit));
+  url.searchParams.set("offset", String(offset));
+  const response = await authedFetch(url.toString(), token, { signal });
+  return (await response.json()) as TransactionListResponse;
+}
+
+export async function listClaimTransactions(
+  token: string,
+  claimNumber: string,
+  {
+    transactionType,
+    status,
+    limit = 50,
+    offset = 0,
+    signal,
+  }: {
+    transactionType?: TransactionType;
+    status?: TransactionStatus;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<ClaimTransactionListResponse> {
+  const url = new URL(claimTransactionsUrl(claimNumber));
+  if (transactionType) url.searchParams.set("type", transactionType);
+  if (status) url.searchParams.set("status", status);
+  url.searchParams.set("limit", String(limit));
+  url.searchParams.set("offset", String(offset));
+  const response = await authedFetch(url.toString(), token, { signal });
+  return (await response.json()) as ClaimTransactionListResponse;
+}
+
+/** Posts one transaction to a claim. View-only: initiates no payment. */
+export async function createTransaction(
+  token: string,
+  body: TransactionCreate,
+): Promise<TransactionOut> {
+  const response = await authedFetch(transactionsUrl(), token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return (await response.json()) as TransactionOut;
+}
+
+// --- AI copilot chat ---------------------------------------------------------
+// Mirrors the chat models in backend/app/schemas.py.
+
+export type ChatCitationKind =
+  | "document"
+  | "policy_clause"
+  | "claim_event"
+  | "claim_status"
+  | "automated_check"
+  | "reviewer_decision";
+
+export interface ChatCitation {
+  source_id: string;
+  kind: ChatCitationKind;
+  label: string;
+  excerpt?: string | null;
+  document_id: string | null;
+  page: number | null;
+  locator: string | null;
+  rule_id: string | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  citations: ChatCitation[];
+  suggestions: string[];
+  created_at: string;
+}
+
+export interface ChatHistoryResponse {
+  conversation_id: string | null;
+  messages: ChatMessage[];
+  total: number;
+  has_more: boolean;
+}
+
+export type ChatStreamEvent =
+  | { type: "citations"; citations: ChatCitation[] }
+  | { type: "delta"; text: string }
+  | { type: "suggestion"; text: string }
+  | {
+      type: "complete";
+      conversation_id: string;
+      message_id: string;
+      created_at: string;
+    };
+
+function chatUrl(claimNumber: string) {
+  return `${claimUrl(claimNumber)}/chat`;
+}
+
+export async function listClaimChatHistory(
+  token: string,
+  claimNumber: string,
+  { limit = 50, offset = 0, signal }: { limit?: number; offset?: number; signal?: AbortSignal } = {},
+): Promise<ChatHistoryResponse> {
+  const url = new URL(chatUrl(claimNumber));
+  url.searchParams.set("limit", String(limit));
+  url.searchParams.set("offset", String(offset));
+  const response = await authedFetch(url.toString(), token, { signal });
+  return (await response.json()) as ChatHistoryResponse;
+}
+
+export async function deleteClaimChatHistory(token: string, claimNumber: string): Promise<void> {
+  await authedFetch(chatUrl(claimNumber), token, { method: "DELETE" });
+}
+
+export async function streamClaimChatQuestion(
+  token: string,
+  claimNumber: string,
+  message: string,
+  onEvent: (event: ChatStreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await authedFetch(chatUrl(claimNumber), token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify({ message }),
+    signal,
+  });
+  if (!response.body) throw new ApiError("The chat response didn't include a stream.");
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const dispatch = (block: string) => {
+    let eventName = "";
+    const data: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("event:")) eventName = line.slice(6).trim();
+      if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    if (!eventName || data.length === 0) return;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(data.join("\n"));
+    } catch {
+      throw new ApiError("The chat response couldn't be read. Try again.");
+    }
+
+    if (eventName === "citations" && Array.isArray(parsed)) {
+      onEvent({ type: "citations", citations: parsed as ChatCitation[] });
+    } else if (
+      (eventName === "delta" || eventName === "suggestion") &&
+      parsed !== null &&
+      typeof parsed === "object" &&
+      "text" in parsed &&
+      typeof parsed.text === "string"
+    ) {
+      onEvent({ type: eventName, text: parsed.text });
+    } else if (
+      eventName === "complete" &&
+      parsed !== null &&
+      typeof parsed === "object" &&
+      "conversation_id" in parsed &&
+      typeof parsed.conversation_id === "string" &&
+      "message_id" in parsed &&
+      typeof parsed.message_id === "string" &&
+      "created_at" in parsed &&
+      typeof parsed.created_at === "string"
+    ) {
+      onEvent({
+        type: "complete",
+        conversation_id: parsed.conversation_id,
+        message_id: parsed.message_id,
+        created_at: parsed.created_at,
+      });
+    } else {
+      throw new ApiError("The chat response couldn't be read. Try again.");
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() ?? "";
+      for (const block of blocks) dispatch(block);
+      if (done) break;
+    }
+    if (buffer.trim()) dispatch(buffer);
+  } finally {
+    reader.releaseLock();
+  }
+}

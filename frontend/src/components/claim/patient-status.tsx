@@ -2,7 +2,7 @@ import { formatShortDate } from "@/lib/claims";
 import type { PatientStatus, ReviewerDecision, WorkspaceClaim } from "@/lib/demo/types";
 import { Panel } from "@/components/ui/page-header";
 
-/** What the member is told. A local decision updates "next" in plain language. */
+/** What the member is told. A reviewer decision updates "next" in plain language. */
 function statusFor(claim: WorkspaceClaim): PatientStatus | null {
   const base = claim.detail?.patient;
   if (!base) return null;

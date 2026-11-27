@@ -2,7 +2,7 @@
 
 ## Overview
 
-FastAPI service that serves synthetic demo claims, verifies Clerk sign in, and stores uploaded claim documents (metadata in Postgres, files in a private Supabase Storage bucket), and reads them automatically (document extraction). It starts and runs with nothing configured; each missing piece only disables the routes that need it.
+FastAPI service that serves synthetic demo claims, verifies Clerk sign in, stores uploaded claim documents (metadata in Postgres, files in a private Supabase Storage bucket), reads them automatically, and supports claim chat grounded in evidence. It starts and runs with nothing configured; each missing piece only disables the routes that need it.
 
 ## Key files
 
@@ -14,8 +14,10 @@ FastAPI service that serves synthetic demo claims, verifies Clerk sign in, and s
 | `app/db.py` | Lazy engine, `get_session`, readiness probe |
 | `app/storage.py` | `DocumentStorage` protocol and the Supabase Storage REST client |
 | `app/documents.py` | Upload validation: extension, magic bytes, 20 MB cap, filename cleaning |
-| `app/routers/` | `health`, `claims` (in memory `DEMO_CLAIMS`), `documents`, `extraction` |
+| `app/routers/` | `health`, `claims` (in memory `DEMO_CLAIMS`), `documents`, `extraction`, `coverage`, `decisions`, `transactions`, `chat` |
 | `app/extraction/` | Document reading: `text` (pypdf), `rules`, `llm` (OpenAI-compatible adapter), `reconcile` (confidence), `service` (background task) |
+| `app/coverage/` | Policy coverage checks: `policy` (loads `policies/cc-demo-2026.json`), `evidence` (facts from extracted fields, the claim form, and plan records), `rules` (one evaluator per rule type) |
+| `app/chat/` | Backend claim evidence context, prompt rules, citation validation, and chat answers |
 | `scripts/make_demo_documents.py` | Writes the synthetic PDFs in `demo-documents/` |
 | `app/models.py`, `alembic/versions/` | ORM models and the migrations that must match them |
 
@@ -36,8 +38,9 @@ alembic check                 # models vs migrations drift
 - Dependencies are FastAPI `Depends` functions (`require_user`, `get_session`, `get_storage`), so tests swap them with `app.dependency_overrides`.
 - Demo claims live in memory (`routers/claims.py`), not in the `claims` table. `claim_documents` has no foreign key and validates claim numbers against `DEMO_CLAIMS`.
 - Store content types sniffed from the bytes, never the client's claim; never use a user's filename in a storage path.
-- Document extraction is the only LLM caller. It reads `LLMSettings` only, through `get_llm` (provider `none` by default, which means extraction reports `not_configured`), never provider-specific env vars. Every LLM value must carry a verbatim quote that `reconcile` checks against the document text.
+- Document extraction and claim chat use `LLMSettings` through `get_llm` (provider `none` by default, which means AI features are not configured), never provider-specific env vars. Extraction values carry verbatim quotes that `reconcile` checks against document text. Chat uses bounded evidence and validates source IDs before returning answers.
 - Extraction runs as a `BackgroundTasks` job with its own session from `get_session_factory`, and never raises. Failures end as a `failed` row with a readable `detail`.
+- Coverage checks are deterministic (no LLM), read rules and clause wording only from the policy config, and never output a decision. A missing or conflicting fact must yield `needs_information` or `conflict`, never a default. Reviews (`coverage_check_reviews`) store the check's evidence fingerprint and never change an outcome.
 - `ruff check` and `ruff format` are enforced (line length 100).
 
 ## Gotchas

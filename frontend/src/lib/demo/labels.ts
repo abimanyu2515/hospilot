@@ -1,6 +1,6 @@
 import type { ClaimStatus } from "@/lib/api";
 
-import type { ActorType, DecisionAction, DocumentKind, PolicyCheck } from "./types";
+import type { ActorType, DecisionAction, DocumentKind } from "./types";
 
 export const DOCUMENT_KIND_LABEL: Record<DocumentKind, string> = {
   bill: "Bill",
@@ -34,15 +34,6 @@ export const DECISION: Record<
     result: "denied",
     help: "The plan doesn't cover this claim. The member can appeal.",
   },
-};
-
-export const CHECK_RESULT: Record<
-  PolicyCheck["result"],
-  { label: string; className: string }
-> = {
-  pass: { label: "Check passed", className: "text-status-approved" },
-  fail: { label: "Check failed", className: "text-status-denied" },
-  needs_review: { label: "Needs a reviewer", className: "text-status-info" },
 };
 
 export const ACTOR_LABEL: Record<ActorType, string> = {

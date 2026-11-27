@@ -5,12 +5,14 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -29,6 +31,10 @@ DOCUMENT_KINDS = ("bill", "discharge_summary", "prescription", "policy")
 EXTRACTION_STATUSES = ("queued", "running", "done", "unreadable", "not_configured", "failed")
 FIELD_STATES = ("extracted", "uncertain", "not_found")
 FIELD_REVIEWS = ("corrected", "confirmed", "marked_uncertain")
+DECISION_ACTIONS = ("approve", "request_info", "reject")
+TRANSACTION_TYPES = ("billed", "insurer_payment", "patient_responsibility", "adjustment")
+TRANSACTION_STATUSES = ("recorded", "estimated", "pending")
+CHAT_MESSAGE_ROLES = ("user", "assistant")
 
 
 class Claim(Base):
@@ -158,4 +164,143 @@ class ExtractedField(Base):
     review_note: Mapped[str | None] = mapped_column(String(500))
     reviewed_by: Mapped[str | None] = mapped_column(String(64))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ClaimTransaction(Base):
+    """One money movement on a claim: billed charge, insurer payment, patient
+    responsibility, or adjustment.
+
+    Rows are append-only: a wrong posting is corrected with a new offsetting
+    transaction, never an edit. `status` marks whether the amount is recorded
+    (posted against a source record), estimated (the reviewer's best read), or
+    pending (expected but not yet posted).
+    """
+
+    __tablename__ = "claim_transactions"
+    __table_args__ = (
+        CheckConstraint(
+            f"transaction_type IN {TRANSACTION_TYPES!r}",
+            name="ck_claim_transactions_type",
+        ),
+        CheckConstraint(
+            f"status IN {TRANSACTION_STATUSES!r}",
+            name="ck_claim_transactions_status",
+        ),
+        CheckConstraint("amount >= 0", name="ck_claim_transactions_amount_nonnegative"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    claim_number: Mapped[str] = mapped_column(String(32), index=True)
+    transaction_type: Mapped[str] = mapped_column(String(32))
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(3), server_default=text("'USD'"))
+    status: Mapped[str] = mapped_column(String(16), server_default=text("'recorded'"))
+    # Source or reference, e.g. EOB number, payment reference, adjustment code.
+    reference: Mapped[str] = mapped_column(String(255))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Clerk user id (`sub`) of the reviewer who posted it.
+    posted_by: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ReviewerDecision(Base):
+    """A reviewer's decision on a claim: approve, request information, or reject.
+
+    Every decision is attributable: it records the Clerk reviewer (`sub`), the
+    rationale, and when it was made. It drives the claim's effective status and
+    appears in the claim's audit trail. Automated checks inform the decision but
+    never make it.
+    """
+
+    __tablename__ = "reviewer_decisions"
+    __table_args__ = (
+        CheckConstraint(f"action IN {DECISION_ACTIONS!r}", name="ck_reviewer_decisions_action"),
+        CheckConstraint(
+            "length(trim(rationale)) > 0", name="ck_reviewer_decisions_rationale_nonempty"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    claim_number: Mapped[str] = mapped_column(String(32), index=True)
+    action: Mapped[str] = mapped_column(String(32))
+    rationale: Mapped[str] = mapped_column(String(1000))
+    # Clerk user id (`sub`) of the reviewer who made the decision.
+    reviewer: Mapped[str] = mapped_column(String(64))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    origin: Mapped[str] = mapped_column(String(16), server_default=text("'local'"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CoverageCheckReview(Base):
+    """A reviewer's acknowledgement of one coverage check on a claim.
+
+    It records that a person looked at the check, never a coverage decision, and never
+    changes the check's outcome. `evidence_fingerprint` is the check's fingerprint when it
+    was reviewed: once the evidence changes the fingerprints differ and the review is stale.
+    """
+
+    __tablename__ = "coverage_check_reviews"
+    __table_args__ = (
+        UniqueConstraint("claim_number", "rule_id", name="uq_coverage_check_reviews_claim_rule"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    claim_number: Mapped[str] = mapped_column(String(32), index=True)
+    rule_id: Mapped[str] = mapped_column(String(64))
+    evidence_fingerprint: Mapped[str] = mapped_column(String(64))
+    note: Mapped[str] = mapped_column(String(500))
+    # Clerk user id (`sub`) of the reviewer.
+    reviewed_by: Mapped[str] = mapped_column(String(64))
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ChatConversation(Base):
+    """One private copilot thread per reviewer and synthetic claim."""
+
+    __tablename__ = "chat_conversations"
+    __table_args__ = (
+        UniqueConstraint(
+            "claim_number", "reviewer_id", name="uq_chat_conversations_claim_reviewer"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    claim_number: Mapped[str] = mapped_column(String(32), index=True)
+    reviewer_id: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ChatMessage(Base):
+    """A saved user question or complete, citation checked copilot answer."""
+
+    __tablename__ = "chat_messages"
+    __table_args__ = (
+        CheckConstraint(
+            f"role IN {CHAT_MESSAGE_ROLES!r}",
+            name="ck_chat_messages_role",
+        ),
+        CheckConstraint("length(trim(content)) > 0", name="ck_chat_messages_content_nonempty"),
+        Index(
+            "ix_chat_messages_conversation_created",
+            "conversation_id",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("chat_conversations.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(16))
+    content: Mapped[str] = mapped_column(Text)
+    citations: Mapped[list[dict[str, object]]] = mapped_column(
+        JSON, default=list, server_default=text("'[]'")
+    )
+    suggestions: Mapped[list[str]] = mapped_column(JSON, default=list, server_default=text("'[]'"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -1,0 +1,147 @@
+{
+  "_comment": "Fictional plan for the ClearClaim demo. Every member, provider, date, and clause here is synthetic. Coverage checks use only the wording and rules in this file.",
+  "plan": {
+    "name": "ClearClaim Demo Health Plan",
+    "number": "CC-DEMO-2026",
+    "start": "2026-01-01",
+    "end": "2026-12-31"
+  },
+  "clauses": {
+    "coverage-period": {
+      "section": "1.2",
+      "title": "Coverage period",
+      "page": 3,
+      "quote": "Services are eligible only when received on or after the member's coverage start date and on or before the end of the plan year."
+    },
+    "general-waiting-period": {
+      "section": "2.1",
+      "title": "General waiting period",
+      "page": 4,
+      "quote": "Services received within the first 30 days after the member's coverage start date are not eligible, except treatment of an accidental injury."
+    },
+    "joint-surgery-waiting-period": {
+      "section": "2.3",
+      "title": "Waiting period for planned joint surgery",
+      "page": 5,
+      "quote": "Arthroscopic knee surgery is eligible only after the member has been continuously covered for 12 months."
+    },
+    "cosmetic-exclusion": {
+      "section": "8.1(a)",
+      "title": "Cosmetic procedures",
+      "page": 28,
+      "quote": "Procedures performed mainly to improve appearance are excluded."
+    },
+    "skin-lesion-exclusion": {
+      "section": "8.1(c)",
+      "title": "Removal of skin lesions",
+      "page": 28,
+      "quote": "Destruction of benign or premalignant skin lesions is excluded when it is done for cosmetic reasons."
+    },
+    "out-of-network": {
+      "section": "9.2(a)",
+      "title": "Out-of-network providers",
+      "page": 31,
+      "quote": "Services from out-of-network providers are not covered, except for emergency care."
+    },
+    "advanced-imaging-sub-limit": {
+      "section": "10.4",
+      "title": "Advanced imaging sub-limit",
+      "page": 35,
+      "quote": "The plan pays no more than $1,000.00 per claim for an MRI or CT study."
+    },
+    "physical-therapy-sub-limit": {
+      "section": "10.6",
+      "title": "Physical therapy sub-limit",
+      "page": 36,
+      "quote": "The plan pays no more than $250.00 per outpatient physical therapy visit."
+    }
+  },
+  "enrollments": {
+    "SYN-MBR-1001": {"coverage_start": "2026-01-01"},
+    "SYN-MBR-1002": {"coverage_start": "2026-01-01"},
+    "SYN-MBR-1003": {"coverage_start": "2026-01-01"},
+    "SYN-MBR-1004": {"coverage_start": "2026-01-01"},
+    "SYN-MBR-1005": {"coverage_start": "2026-03-01"},
+    "SYN-MBR-1006": {"coverage_start": "2026-09-20"},
+    "SYN-MBR-1007": {"coverage_start": "2026-02-01"},
+    "SYN-MBR-1008": {"coverage_start": "2026-08-01"}
+  },
+  "network": {
+    "Example Family Clinic": "in_network",
+    "Sample Imaging Center": "in_network",
+    "Placeholder Physical Therapy": "in_network",
+    "Example General Hospital": "in_network",
+    "Demo Dermatology Group": "in_network",
+    "Sample Cardiology Associates": "in_network",
+    "Example Urgent Care": "out_of_network",
+    "Placeholder Orthopedic Surgery Center": "in_network"
+  },
+  "rules": [
+    {
+      "id": "coverage-period",
+      "type": "coverage_period",
+      "title": "Service date inside the coverage period",
+      "clause": "coverage-period"
+    },
+    {
+      "id": "general-waiting-period",
+      "type": "waiting_period",
+      "title": "General waiting period",
+      "clause": "general-waiting-period",
+      "days": 30,
+      "period": "30-day",
+      "waived_diagnosis_prefixes": ["S", "T"],
+      "waiver": "accidental injury"
+    },
+    {
+      "id": "joint-surgery-waiting-period",
+      "type": "waiting_period",
+      "title": "Waiting period for knee arthroscopy",
+      "clause": "joint-surgery-waiting-period",
+      "days": 365,
+      "period": "12-month",
+      "procedure_codes": ["29870", "29880", "29881", "29882"]
+    },
+    {
+      "id": "cosmetic-exclusion",
+      "type": "exclusion",
+      "title": "Cosmetic procedures exclusion",
+      "clause": "cosmetic-exclusion",
+      "procedure_codes": ["15780", "15781", "15788", "15820", "15821"],
+      "diagnosis_prefixes": ["Z41.1"]
+    },
+    {
+      "id": "skin-lesion-exclusion",
+      "type": "exclusion",
+      "title": "Skin lesion removal exclusion",
+      "clause": "skin-lesion-exclusion",
+      "procedure_codes": ["17000", "17003", "17004", "17110"],
+      "condition": "when it is done for cosmetic reasons"
+    },
+    {
+      "id": "provider-network",
+      "type": "network",
+      "title": "Provider network status",
+      "clause": "out-of-network",
+      "exception": "emergency care"
+    },
+    {
+      "id": "advanced-imaging-sub-limit",
+      "type": "sub_limit",
+      "title": "Advanced imaging sub-limit",
+      "clause": "advanced-imaging-sub-limit",
+      "procedure_codes": ["70551", "70553", "72141", "72146", "72148", "74177"],
+      "limit": "1000.00",
+      "per": "claim"
+    },
+    {
+      "id": "physical-therapy-sub-limit",
+      "type": "sub_limit",
+      "title": "Physical therapy sub-limit",
+      "clause": "physical-therapy-sub-limit",
+      "procedure_codes": ["97110", "97112", "97140", "97530"],
+      "limit": "250.00",
+      "per": "visit"
+    }
+  ]
+}

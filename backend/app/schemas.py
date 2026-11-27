@@ -5,7 +5,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ClaimStatus = Literal["received", "in_review", "needs_info", "approved", "denied"]
 # Keep in sync with app.models.DOCUMENT_KINDS.
@@ -124,3 +124,233 @@ class FieldReviewIn(BaseModel):
     # Checked in the route, not here, so errors carry a readable `detail` string.
     value: str | None = None
     note: str | None = None
+
+
+# --- Coverage checks -----------------------------------------------------------
+
+# What a check found. None of these is a coverage decision.
+CheckOutcome = Literal[
+    "consistent", "potential_issue", "needs_information", "conflict", "not_applicable"
+]
+CheckRouting = Literal["needs_review", "reviewed", "none"]
+RuleType = Literal["coverage_period", "waiting_period", "exclusion", "network", "sub_limit"]
+EvidenceSource = Literal["document", "claim_form", "plan_record"]
+EvidenceStatus = Literal["confirmed", "unconfirmed", "uncertain", "conflict", "missing"]
+
+
+class EvidenceCandidateOut(BaseModel):
+    source: EvidenceSource
+    value: str = Field(description="Normalized: ISO dates, amounts with cents, codes in capitals.")
+    uncertain: bool
+    reason: str | None
+    document_id: uuid.UUID | None = None
+    filename: str | None = None
+    document_kind: DocumentKind | None = None
+    page: int | None = None
+    snippet: str | None = None
+    confidence: float | None = None
+    field_id: uuid.UUID | None = None
+    field_state: FieldState | None = None
+    review: FieldReview | None = None
+
+
+class EvidenceFactOut(BaseModel):
+    key: str
+    label: str
+    status: EvidenceStatus
+    values: list[str]
+    note: str | None
+    candidates: list[EvidenceCandidateOut]
+
+
+class ClauseOut(BaseModel):
+    id: str
+    section: str
+    title: str
+    page: int
+    quote: str = Field(description="Exact policy wording the check relies on.")
+
+
+class CheckReviewOut(BaseModel):
+    note: str
+    reviewed_by: str
+    reviewed_at: datetime
+    stale: bool = Field(description="The evidence changed after this review.")
+
+
+class CoverageCheckOut(BaseModel):
+    rule_id: str
+    type: RuleType
+    title: str
+    outcome: CheckOutcome
+    explanation: str
+    clause: ClauseOut
+    evidence: list[EvidenceFactOut]
+    uncertainty: list[str]
+    needs_review: bool = Field(description="Ambiguous or potentially adverse: a person must look.")
+    routing: CheckRouting
+    review: CheckReviewOut | None
+
+
+class PolicyRefOut(BaseModel):
+    name: str
+    number: str
+
+
+class CoverageChecksResponse(BaseModel):
+    claim_number: str
+    policy: PolicyRefOut
+    checks: list[CoverageCheckOut]
+    total: int
+    needs_review: int = Field(description="Checks waiting for a reviewer.")
+    pending_documents: int
+    notes: list[str] = Field(description="Things that limit every check, e.g. unread uploads.")
+    notice: str
+
+
+class CheckReviewIn(BaseModel):
+    # Checked in the route, not here, so errors carry a readable `detail` string.
+    note: str | None = None
+
+
+# --- Reviewer decisions -------------------------------------------------------
+
+DecisionAction = Literal["approve", "request_info", "reject"]
+
+
+class DecisionCreate(BaseModel):
+    claim_number: str = Field(max_length=32, examples=["DEMO-0001"])
+    action: DecisionAction
+    rationale: str = Field(
+        description="Why the reviewer made the decision, citing the evidence or clause relied on.",
+    )
+
+
+class DecisionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    claim_number: str
+    action: DecisionAction
+    rationale: str
+    # Clerk user id (`sub`) of the reviewer who made the decision.
+    reviewer: str
+    at: datetime
+    origin: Literal["seed", "local"] = "local"
+
+
+# --- Claim transactions ------------------------------------------------------
+
+TransactionType = Literal["billed", "insurer_payment", "patient_responsibility", "adjustment"]
+TransactionStatus = Literal["recorded", "estimated", "pending"]
+
+
+class TransactionCreate(BaseModel):
+    claim_number: str = Field(max_length=32, examples=["DEMO-0001"])
+    transaction_type: TransactionType
+    amount: Decimal = Field(
+        ge=0, max_digits=12, decimal_places=2, description="Nonnegative amount with cents."
+    )
+    currency: str = Field(min_length=3, max_length=3, pattern=r"^[A-Z]{3}$", default="USD")
+    status: TransactionStatus = "recorded"
+    reference: str = Field(
+        min_length=1,
+        max_length=255,
+        description="Source or reference, e.g. EOB number, payment reference, adjustment code.",
+    )
+    # ISO datetime the money movement occurred.
+    occurred_at: datetime
+
+    @field_validator("reference")
+    @classmethod
+    def require_reference(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Provide a source or reference.")
+        return value
+
+
+class TransactionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    claim_number: str
+    transaction_type: TransactionType
+    amount: Decimal
+    currency: str
+    status: TransactionStatus
+    reference: str
+    occurred_at: datetime
+    # Clerk user id (`sub`) of the reviewer who posted it.
+    posted_by: str | None
+    created_at: datetime
+
+
+class TransactionSummaryAmounts(BaseModel):
+    recorded: Decimal | None
+    estimated: Decimal | None
+    pending: Decimal | None
+
+
+class TransactionSummary(BaseModel):
+    billed: TransactionSummaryAmounts
+    approved: TransactionSummaryAmounts
+    paid: TransactionSummaryAmounts
+    outstanding: TransactionSummaryAmounts
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TransactionListResponse(BaseModel):
+    transactions: list[TransactionOut]
+    total: int
+
+
+class ClaimTransactionListResponse(TransactionListResponse):
+    summary: TransactionSummary
+
+
+# --- AI copilot chat ---------------------------------------------------------
+
+ChatCitationKind = Literal[
+    "document",
+    "policy_clause",
+    "claim_event",
+    "claim_status",
+    "automated_check",
+    "reviewer_decision",
+]
+ChatMessageRole = Literal["user", "assistant"]
+
+
+class ChatCitation(BaseModel):
+    source_id: str
+    kind: ChatCitationKind
+    label: str
+    excerpt: str | None = None
+    document_id: str | None = None
+    page: int | None = None
+    locator: str | None = None
+    rule_id: str | None = None
+
+
+class ChatMessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    role: ChatMessageRole
+    content: str
+    citations: list[ChatCitation] = Field(default_factory=list)
+    suggestions: list[str] = Field(default_factory=list)
+    created_at: datetime
+
+
+class ChatHistoryResponse(BaseModel):
+    conversation_id: uuid.UUID | None
+    messages: list[ChatMessageOut]
+    total: int
+    has_more: bool
+
+
+class ChatQuestionIn(BaseModel):
+    message: str

@@ -52,6 +52,7 @@ MCP servers: supabase (configured in `.mcp.json`, needs authorizing via `/mcp`)
 
 ## Context files
 
+- [backend/app/chat/AGENTS.md](backend/app/chat/AGENTS.md): Claim evidence context, validated citations, and private reviewer chat
 - [frontend/AGENTS.md](frontend/AGENTS.md): Next.js reviewer workspace, data flow, design tokens, UI conventions
 - [backend/AGENTS.md](backend/AGENTS.md): FastAPI service, auth, config, storage, migrations, test setup
 - [design.md](design.md): the visual system (colors, type, layout, writing, quality floor)

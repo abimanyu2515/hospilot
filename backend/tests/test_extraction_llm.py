@@ -81,6 +81,12 @@ def test_retries_once_after_an_unreadable_reply():
     assert len(client.extract("bill", PAGES, SPECS)) == 1
 
 
+def test_retries_after_json_with_an_invalid_extraction_shape():
+    client = client_with(reply('{"fields":"not a list"}'), reply(GOOD))
+
+    assert client.extract("bill", PAGES, SPECS)[0].value == "DEMO-0001"
+
+
 def test_gives_up_after_repeated_unreadable_replies():
     client = client_with(reply("nope"), reply("[1, 2]"), reply("still no"))
 

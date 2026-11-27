@@ -71,6 +71,13 @@ class LLMClient(Protocol):
         self, kind: str, pages: list[str], specs: tuple[FieldSpec, ...]
     ) -> list[LLMField]: ...
 
+    def complete_json(
+        self,
+        messages: list[dict[str, str]],
+        max_tokens: int = 1200,
+        expected: type[BaseModel] | None = None,
+    ) -> str: ...
+
 
 @dataclass(frozen=True)
 class LLMAvailability:
@@ -148,8 +155,7 @@ class OpenAICompatibleClient:
         code = response.status_code
         if code < 400:
             return
-        # Provider bodies can echo request details; log server-side only.
-        logger.warning("LLM request failed (%s): %s", code, response.text[:500])
+        logger.warning("LLM request failed (%s)", code)
         if code in (401, 403):
             raise LLMError(
                 "The AI provider didn't accept the API key. Check LLM_API_KEY in backend/.env."
@@ -173,15 +179,20 @@ class OpenAICompatibleClient:
             f"The AI provider returned an error ({code}). Run extraction again in a minute."
         )
 
-    def extract(self, kind: str, pages: list[str], specs: tuple[FieldSpec, ...]) -> list[LLMField]:
-        prompt, self.truncated = build_user_prompt(kind, pages, specs, self._max_input_chars)
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
-        ]
+    def complete_json(
+        self,
+        messages: list[dict[str, str]],
+        max_tokens: int = 1200,
+        expected: type[BaseModel] | None = None,
+    ) -> str:
         json_mode = True
         for attempt in range(3):
-            payload: dict = {"model": self.model, "messages": messages, "temperature": 0}
+            payload: dict = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": 0,
+                "max_tokens": max_tokens,
+            }
             if json_mode:
                 payload["response_format"] = {"type": "json_object"}
             response = self._post(payload)
@@ -192,13 +203,43 @@ class OpenAICompatibleClient:
             self._check(response)
             try:
                 content = response.json()["choices"][0]["message"]["content"] or ""
-                return _parse(content)
+                if not isinstance(content, str) or not content:
+                    raise ValueError("empty model reply")
+                fenced = re.search(r"```(?:json)?\s*(.*?)```", content, re.DOTALL)
+                raw = fenced.group(1) if fenced else content
+                start, end = raw.find("{"), raw.rfind("}")
+                if start == -1 or end == -1:
+                    raise ValueError("no JSON object in reply")
+                decoded = json.loads(raw[start : end + 1])
+                if not isinstance(decoded, dict):
+                    raise ValueError("reply is not a JSON object")
+                if expected is not None:
+                    expected.model_validate(decoded)
+                return json.dumps(decoded)
             except (KeyError, IndexError, TypeError, ValueError, ValidationError) as exc:
-                logger.info("LLM reply was not valid JSON (attempt %d): %s", attempt + 1, exc)
+                logger.info(
+                    "LLM reply could not be read as JSON (attempt %d): %s",
+                    attempt + 1,
+                    type(exc).__name__,
+                )
         raise LLMError(
             "The AI provider's reply couldn't be read. Run extraction again, or try another "
             "model in LLM_MODEL."
         )
+
+    def extract(self, kind: str, pages: list[str], specs: tuple[FieldSpec, ...]) -> list[LLMField]:
+        prompt, self.truncated = build_user_prompt(kind, pages, specs, self._max_input_chars)
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ]
+        try:
+            return _parse(self.complete_json(messages, expected=_Output))
+        except (ValueError, ValidationError) as exc:
+            raise LLMError(
+                "The AI provider's reply couldn't be read. Run extraction again, or try another "
+                "model in LLM_MODEL."
+            ) from exc
 
 
 _SETUP = (
